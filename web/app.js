@@ -79,7 +79,7 @@ function renderLog(s) {
   const log = $('log');
   log.innerHTML = '';
   if (!s.history || !s.history.length) {
-    addMsg('dm', 'New campaign — open with your character concept and the scene you want. This first message is pinned as the premise.');
+    addMsg('dm', 'New campaign — open with your character concept and the scene you want. This first message is pinned as your character; add the world lore in the Premise panel.');
     return;
   }
   const folded = s.folded || 0;
@@ -115,7 +115,7 @@ function updateMeter(s) {
 
 // Tabs & Sidebar
 function setTab(t) {
-  if (sideDirty.size && t !== currentTab) {
+  if ((sideDirty.size || sheetDirty) && t !== currentTab) {
     toast('Save your sidebar edits before changing tabs', 'err');
     return;
   }
@@ -134,9 +134,17 @@ function initSide() {
   const f = $('side-content');
   f.innerHTML = `
     <div data-panel="prem" hidden>
-      <h3>Premise</h3>
-      <textarea id="prem-text" rows="10" style="width:100%"></textarea>
-      <button data-action="save-premise">Save Premise</button>
+      <h3>Character</h3>
+      <textarea id="prem-char" rows="6" style="width:100%" placeholder="Who the player is: name, background, goals, what they carry..."></textarea>
+      <button data-action="save-character">Save Character</button>
+      <button class="ghost" data-action="library-character">Save to library</button>
+      <h3 style="margin-top:16px">Lore</h3>
+      <textarea id="prem-lore" rows="10" style="width:100%" placeholder="The world: setting, factions, history, the rules of the place..."></textarea>
+      <button data-action="save-lore">Save Lore</button>
+      <button class="ghost" data-action="library-lore">Save to library</button>
+      <h3 style="margin-top:16px">Character sheet</h3>
+      <p class="hint">Pinned fields steer the narration. Unpinned fields stay on this screen only.</p>
+      <div id="sheet-editor"></div>
       <h3 style="margin-top:16px">Style Notes</h3>
       <textarea id="style-notes-text" rows="4" style="width:100%" placeholder="Custom writing style instructions..."></textarea>
       <button class="ghost" data-action="save-style">Save Style Notes</button>
@@ -168,9 +176,94 @@ function initSide() {
   `;
 }
 
+const SHEET_PINNED_LIMIT = 1500;
+let sheetFields = [];
+let sheetDirty = false;
+let lastSheetJson = '[]';
+
+function sheetPinnedSize() {
+  return sheetFields.filter(f => f.pinned).reduce((n, f) => n + f.label.length + f.text.length + 4, 0);
+}
+
+function updateSheetStatus() {
+  const status = $('sheet-status');
+  if (!status) return;
+  const size = sheetPinnedSize();
+  status.textContent = 'Pinned: ' + size + ' of ' + SHEET_PINNED_LIMIT + ' characters';
+  status.style.color = size > SHEET_PINNED_LIMIT ? 'red' : '';
+}
+
+function renderSheetEditor() {
+  const holder = $('sheet-editor');
+  if (!holder) return;
+  holder.innerHTML = '';
+  sheetFields.forEach((field, index) => {
+    const card = document.createElement('div');
+    card.style.cssText = 'border:1px solid #444;padding:6px;margin-bottom:6px';
+    const label = document.createElement('input');
+    label.placeholder = 'Label (e.g. Trait, Goal)';
+    label.maxLength = 60;
+    label.style.width = '100%';
+    label.value = field.label;
+    label.addEventListener('input', () => { field.label = label.value; sheetDirty = true; updateSheetStatus(); });
+    const text = document.createElement('textarea');
+    text.rows = 2;
+    text.maxLength = 600;
+    text.style.width = '100%';
+    text.value = field.text;
+    text.addEventListener('input', () => { field.text = text.value; sheetDirty = true; updateSheetStatus(); });
+    const pinLabel = document.createElement('label');
+    const pin = document.createElement('input');
+    pin.type = 'checkbox';
+    pin.checked = field.pinned;
+    pin.addEventListener('change', () => { field.pinned = pin.checked; sheetDirty = true; renderSheetEditor(); });
+    pinLabel.append(pin, ' pinned (steers the narration)');
+    const remove = document.createElement('button');
+    remove.className = 'ghost';
+    remove.textContent = 'Remove';
+    remove.addEventListener('click', () => { sheetFields.splice(index, 1); sheetDirty = true; renderSheetEditor(); });
+    card.append(label, text, pinLabel, remove);
+    holder.appendChild(card);
+  });
+  const status = document.createElement('p');
+  status.id = 'sheet-status';
+  const add = document.createElement('button');
+  add.className = 'ghost';
+  add.textContent = 'Add field';
+  add.addEventListener('click', () => { sheetFields.push({ label: '', text: '', pinned: false }); sheetDirty = true; renderSheetEditor(); });
+  const save = document.createElement('button');
+  save.textContent = 'Save sheet';
+  save.addEventListener('click', saveSheet);
+  holder.append(status, add, save);
+  updateSheetStatus();
+}
+
+function saveSheet() {
+  if (sheetPinnedSize() > SHEET_PINNED_LIMIT) { toast('Pinned fields are too long', 'err'); return; }
+  const fields = sheetFields.map(f => ({ label: f.label.trim(), text: f.text.trim(), pinned: f.pinned }));
+  fetch('/api/sheet', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields })
+  }).then(r => r.json().then(d => ({ ok: r.ok, d }))).then(({ ok, d }) => {
+    if (ok && d.ok) {
+      sheetDirty = false;
+      toast('Character sheet saved', 'success');
+      return refresh(false);
+    }
+    toast(d.error || 'Failed to save the sheet', 'err');
+  }).catch(() => toast('Failed to save the sheet', 'err'));
+}
+
 function renderSide() {
   if (!state) return;
-  for (const [id, value] of [['prem-text', state.premise || ''], ['style-notes-text', state.style_notes || '']]) {
+  const incomingSheet = JSON.stringify(state.sheet || []);
+  if (!sheetDirty && incomingSheet !== lastSheetJson) {
+    lastSheetJson = incomingSheet;
+    sheetFields = JSON.parse(incomingSheet);
+    renderSheetEditor();
+  }
+  for (const [id, value] of [['prem-char', state.character || ''], ['prem-lore', state.lore || ''], ['style-notes-text', state.style_notes || '']]) {
     const el = $(id);
     if (!sideDirty.has(id) && document.activeElement !== el) {
       el.value = value;
@@ -279,26 +372,51 @@ function updateSideDirty(id) {
   else sideDirty.delete(id);
 }
 
-function savePremise() {
-  if (sideSaving.has('prem-text')) return;
-  const text = $('prem-text').value;
-  sideSaving.add('prem-text');
-  updateSideDirty('prem-text');
-  fetch('/api/premise', {
+function saveCanonPart(id, endpoint, label) {
+  if (sideSaving.has(id)) return;
+  const text = $(id).value;
+  sideSaving.add(id);
+  updateSideDirty(id);
+  fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text })
   }).then(r => r.json()).then(d => {
     if (d.ok) {
-      sideSaved['prem-text'] = text;
-      toast('Premise saved', 'success');
+      sideSaved[id] = text;
+      toast(label + ' saved', 'success');
       return refresh(false);
     }
     else toast(d.error || 'Failed to save', 'err');
-  }).catch(() => toast('Failed to save premise', 'err')).finally(() => {
-    sideSaving.delete('prem-text');
-    updateSideDirty('prem-text');
+  }).catch(() => toast('Failed to save ' + label.toLowerCase(), 'err')).finally(() => {
+    sideSaving.delete(id);
+    updateSideDirty(id);
   });
+}
+
+function saveCharacter() { saveCanonPart('prem-char', '/api/character', 'Character'); }
+function saveLore() { saveCanonPart('prem-lore', '/api/lore', 'Lore'); }
+
+function saveToLibrary(kind, id) {
+  const text = $(id).value.trim();
+  if (!text) { toast('Nothing to save', 'err'); return; }
+  const name = (prompt('Save this ' + kind + ' to the library as:') || '').trim();
+  if (!name) return;
+  const send = overwrite => fetch('/api/library', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, name, text, overwrite })
+  }).then(r => r.json().then(d => ({ status: r.status, d })));
+  const finish = ({ d }) => {
+    if (d.ok) toast('Saved to library as ' + d.name, 'success');
+    else toast(d.error || 'Failed to save to the library', 'err');
+  };
+  send(false).then(res => {
+    if (res.status === 409 && confirm('A ' + kind + ' named "' + name + '" is already in the library. Overwrite it?')) {
+      return send(true).then(finish);
+    }
+    finish(res);
+  }).catch(() => toast('Failed to save to the library', 'err'));
 }
 
 function saveStyleNotes() {
@@ -592,7 +710,9 @@ window.addEventListener('DOMContentLoaded', () => {
     const actions = {
       undo, retry, send, stop: stopTurn,
       'retry-shorter': retryShorter,
-      'save-premise': savePremise, 'save-style': saveStyleNotes,
+      'save-character': saveCharacter, 'save-lore': saveLore, 'save-style': saveStyleNotes,
+      'library-character': () => saveToLibrary('character', 'prem-char'),
+      'library-lore': () => saveToLibrary('lore', 'prem-lore'),
       rebuild: () => act('/api/rebuild'), audit: () => act('/api/audit'),
       'insert-ooc': insertOOC, 'make-canon': () => makeCanon(button.dataset.id),
       'pin-ledger': () => pinLedger(button.dataset.id, button.dataset.pinned === 'true'),
@@ -602,7 +722,7 @@ window.addEventListener('DOMContentLoaded', () => {
   });
   document.addEventListener('input', e => {
     if (e.target.id === 'ledger-search' && state) renderLedgerTab();
-    if (e.target.id === 'prem-text' || e.target.id === 'style-notes-text') {
+    if (e.target.id === 'prem-char' || e.target.id === 'prem-lore' || e.target.id === 'style-notes-text') {
       updateSideDirty(e.target.id);
     }
   });
@@ -611,7 +731,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (e.target.dataset.control) updateQuickControl(e.target.dataset.control, e.target.value);
   });
   $('side-content').addEventListener('focusout', e => {
-    if ((e.target.id === 'prem-text' || e.target.id === 'style-notes-text') && !sideDirty.has(e.target.id)) {
+    if ((e.target.id === 'prem-char' || e.target.id === 'prem-lore' || e.target.id === 'style-notes-text') && !sideDirty.has(e.target.id)) {
       renderSide();
     } else if (e.target.closest('#ledger-items, #notes-items, #summary-content, #audit-content')) {
       queueMicrotask(() => renderSide());

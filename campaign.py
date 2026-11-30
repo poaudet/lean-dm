@@ -1,9 +1,14 @@
 """Campaign-owned paths and synchronization primitives."""
 from __future__ import annotations
 
+import json
 import pathlib
+import re
 import threading
 from os import PathLike
+from typing import TypedDict
+
+from storage import atomic_write
 
 
 class Campaign:
@@ -14,6 +19,8 @@ class Campaign:
         self.root = self.campaigns_dir / name
         self.history = self.root / "history.jsonl"
         self.undone = self.root / "undone.jsonl"
+        self.character = self.root / "character.md"
+        self.lore = self.root / "lore.md"
         self.premise = self.root / "premise.md"
         self.summary = self.root / "summary.md"
         self.ledger = self.root / "ledger.json"
@@ -25,3 +32,178 @@ class Campaign:
         self.maintenance_lock = threading.Lock()
         self.state_lock = threading.Lock()
         self.job_lock = threading.Lock()
+
+
+CHARACTER_HEADER = "CHARACTER (the player's protagonist; fixed canon):"
+LORE_HEADER = "LORE (the world the story happens in; fixed canon):"
+PINNED_HEADER = "PINNED TRAITS (the player chose these to steer the story; fixed canon):"
+
+
+def compose_premise(character: str, lore: str, pinned: str = "") -> str:
+    """Join the character, the pinned traits and the lore into the premise the narrator reads.
+
+    With only one part filled in, that part is returned unchanged, so a campaign with a
+    legacy premise keeps its exact text. Pinned traits keep their label even when alone.
+    """
+    parts = [(header, text.strip()) for header, text in (
+        (CHARACTER_HEADER, character), (PINNED_HEADER, pinned), (LORE_HEADER, lore)) if text.strip()]
+    if len(parts) == 1 and parts[0][0] != PINNED_HEADER:
+        return parts[0][1]
+    return "\n\n".join(f"{header}\n{text}" for header, text in parts)
+
+
+def _read_part(path: pathlib.Path) -> str:
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def sync_premise(character: pathlib.Path, lore: pathlib.Path, premise: pathlib.Path) -> None:
+    """Regenerate premise.md from character.md and lore.md. premise.md is derived."""
+    text = compose_premise(_read_part(character), _read_part(lore), pinned_text(read_sheet(premise.parent)))
+    if text:
+        atomic_write(premise, text)
+    elif premise.exists():
+        premise.unlink()
+
+
+LIBRARY_NAME = "_library"
+LIBRARY_KINDS = {"character": "characters", "lore": "lore"}
+
+
+def library_slug(name: str) -> str:
+    """A safe file name for a library entry. Raises ValueError if nothing usable is left."""
+    slug = re.sub(r"[^\w.\-]+", "_", name.strip()).strip("._")[:80]
+    if not slug:
+        raise ValueError("name must contain a letter or a digit")
+    return slug
+
+
+def _library_folder(campaigns_dir: str | PathLike[str], kind: str) -> pathlib.Path:
+    return pathlib.Path(campaigns_dir) / LIBRARY_NAME / LIBRARY_KINDS[kind]
+
+
+def list_library(campaigns_dir: str | PathLike[str], kind: str) -> list[str]:
+    folder = _library_folder(campaigns_dir, kind)
+    if not folder.is_dir():
+        return []
+    return sorted(p.stem for p in folder.glob("*.md"))
+
+
+def read_library_entry(campaigns_dir: str | PathLike[str], kind: str, name: str) -> str:
+    """Text of one library entry. Raises ValueError for a bad name, FileNotFoundError if missing."""
+    path = _library_folder(campaigns_dir, kind) / f"{library_slug(name)}.md"
+    if not path.is_file():
+        raise FileNotFoundError(name)
+    return path.read_text(encoding="utf-8").strip()
+
+
+def save_library_entry(campaigns_dir: str | PathLike[str], kind: str, name: str, text: str,
+                       overwrite: bool = False) -> str:
+    """Save one library entry and return its slug. Raises FileExistsError unless overwrite is set."""
+    if not text.strip():
+        raise ValueError("text is empty")
+    folder = _library_folder(campaigns_dir, kind)
+    slug = library_slug(name)
+    path = folder / f"{slug}.md"
+    if path.exists() and not overwrite:
+        raise FileExistsError(slug)
+    folder.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, text.strip() + "\n")
+    return slug
+
+
+SEED_SUMMARY_CHARS = 4000
+
+
+def recent_summary(text: str, limit: int = SEED_SUMMARY_CHARS) -> str:
+    """The most recent part of a summary, cut at a paragraph break so it starts cleanly."""
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    tail = text[-limit:]
+    cut = tail.find("\n\n")
+    return (tail[cut + 2:] if cut != -1 else tail).strip()
+
+
+def read_seed_from_campaign(campaigns_dir: str | PathLike[str], name: str) -> dict[str, str]:
+    """What a new campaign may inherit from an existing one: its character, its lore and a
+    short recent summary. Never its history, analyst briefs, notes, ledger, arc or steering.
+    """
+    clean = re.sub(r"[^\w.\-]", "_", name).strip()
+    root = pathlib.Path(campaigns_dir) / clean
+    if clean in ("", ".", "..", LIBRARY_NAME) or not (root / "history.jsonl").is_file():
+        raise FileNotFoundError(name)
+    character = _read_part(root / "character.md")
+    lore = _read_part(root / "lore.md")
+    if not character and not lore:
+        lore = _read_part(root / "premise.md")        # a legacy campaign that has not been loaded yet
+    seed = {
+        "character": character,
+        "lore": lore,
+        "summary": recent_summary(_read_part(root / "summary.md")),
+    }
+    pinned = [field for field in read_sheet(root) if field["pinned"]]
+    if pinned:
+        seed["sheet"] = json.dumps({"fields": pinned}, ensure_ascii=False, indent=1)
+    return {key: value for key, value in seed.items() if value}
+
+
+SHEET_FILE = "sheet.json"
+SHEET_MAX_FIELDS = 30
+SHEET_LABEL_CHARS = 60
+SHEET_TEXT_CHARS = 600
+SHEET_PINNED_CHARS = 1500
+
+
+class SheetField(TypedDict):
+    label: str
+    text: str
+    pinned: bool
+
+
+def clean_sheet(raw: object) -> list[SheetField]:
+    """Validate character sheet fields. Blank rows are dropped. Raises ValueError with a readable message."""
+    if not isinstance(raw, list):
+        raise ValueError("fields must be a list")
+    if len(raw) > SHEET_MAX_FIELDS:
+        raise ValueError(f"a sheet holds at most {SHEET_MAX_FIELDS} fields")
+    fields: list[SheetField] = []
+    pinned_size = 0
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("each field must be an object")
+        label = str(item.get("label") or "").strip()
+        text = str(item.get("text") or "").strip()
+        if not label and not text:
+            continue
+        if not label:
+            raise ValueError("every field needs a label")
+        if len(label) > SHEET_LABEL_CHARS or len(text) > SHEET_TEXT_CHARS:
+            raise ValueError(f"labels are at most {SHEET_LABEL_CHARS} and text at most {SHEET_TEXT_CHARS} characters")
+        pinned = bool(item.get("pinned"))
+        if pinned:
+            pinned_size += len(label) + len(text) + 4
+        fields.append({"label": label, "text": text, "pinned": pinned})
+    if pinned_size > SHEET_PINNED_CHARS:
+        raise ValueError(f"pinned fields are limited to {SHEET_PINNED_CHARS} characters together")
+    return fields
+
+
+def read_sheet(root: pathlib.Path) -> list[SheetField]:
+    """The sheet saved in a campaign folder. Missing or unreadable means no fields."""
+    path = root / SHEET_FILE
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return clean_sheet(data.get("fields") if isinstance(data, dict) else None)
+    except ValueError:
+        return []
+
+
+def pinned_text(fields: list[SheetField]) -> str:
+    """The pinned fields as premise lines. Unpinned fields never appear here."""
+    lines = []
+    for field in fields:
+        if field["pinned"]:
+            lines.append(f"- {field['label']}: {field['text']}" if field["text"] else f"- {field['label']}")
+    return "\n".join(lines)

@@ -52,7 +52,18 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 import analyst
 import arc
 import steering
-from campaign import Campaign
+from campaign import (
+    LIBRARY_NAME,
+    SHEET_FILE,
+    Campaign,
+    clean_sheet,
+    list_library,
+    read_library_entry,
+    read_seed_from_campaign,
+    read_sheet,
+    save_library_entry,
+    sync_premise,
+)
 from config import SETTINGS_PATH, cfg
 from ledger import KINDS as KINDS
 from ledger import _lst as _lst
@@ -74,7 +85,7 @@ if "--campaign" in sys.argv:
 def bind_campaign(campaigns_dir=None, name=None):
     """Set the active campaign and refresh compatibility aliases used by tests."""
     global CAMPAIGN_CONTEXT, CAMPAIGN, CAMPAIGNS_DIR, ROOT
-    global HISTORY, UNDONE, PREMISE, SUMMARY, LEDGER, AUDIT, STATE
+    global HISTORY, UNDONE, PREMISE, CHARACTER, LORE, SUMMARY, LEDGER, AUDIT, STATE
     global TURN_LOCK, MAINT_LOCK, STATE_LOCK, JOB_LOCK
     if isinstance(campaigns_dir, Campaign):
         context = campaigns_dir
@@ -92,6 +103,7 @@ def bind_campaign(campaigns_dir=None, name=None):
     CAMPAIGNS_DIR, ROOT = context.campaigns_dir, context.root
     HISTORY, UNDONE = context.history, context.undone
     PREMISE, SUMMARY = context.premise, context.summary
+    CHARACTER, LORE = context.character, context.lore
     LEDGER, AUDIT, STATE = context.ledger, context.audit, context.state
     TURN_LOCK, MAINT_LOCK = context.turn_lock, context.maintenance_lock
     STATE_LOCK, JOB_LOCK = context.state_lock, context.job_lock
@@ -210,10 +222,17 @@ def init_files():
     if not STATE.exists():                              # new campaign, or a pre-state one
         n = max(0, len(history) - 2 * cfg.keep_min_turns) if read(SUMMARY) else 0
         atomic_write(STATE, json.dumps({"folded": n - n % 2, "ledgered": 0}))
-    if history and not read(PREMISE):
+    changed = False
+    if not CHARACTER.exists() and not LORE.exists() and read(PREMISE):
+        atomic_write(LORE, read(PREMISE))               # a legacy premise becomes the lore
+        changed = True
+    if history and not read(CHARACTER) and not read(LORE):
         first = next((m["content"] for m in history if m["role"] == "user"), "")
         if first:
-            atomic_write(PREMISE, first)
+            atomic_write(CHARACTER, first)              # the opening message is the character
+            changed = True
+    if changed:
+        sync_premise(CHARACTER, LORE, PREMISE)
 
 
 # ---------------- tokens, ledger, context ----------------
@@ -887,8 +906,9 @@ def run_turn(text="", stream=False, lock_acquired=False, retry=False, rerun_anal
             atomic_write(HISTORY, "".join(line + "\n" for line in lines[:-1]) + new + "\n")
         else:
             append_jsonl(HISTORY, [user, {"role": "assistant", "content": dm}])
-            if not history and not read(PREMISE):
-                atomic_write(PREMISE, text)
+            if not history and not read(CHARACTER) and not read(LORE):
+                atomic_write(CHARACTER, text)
+                sync_premise(CHARACTER, LORE, PREMISE)
         committed = True
         maintain_needed = True
         played_history = played_history + [{"role": "assistant", "content": dm}]
@@ -959,8 +979,14 @@ def undo_turn():
         append_jsonl(UNDONE, lines[-2:])
         atomic_write(HISTORY, "".join(line + "\n" for line in lines[:-2]))
         text = h[-2]["content"]
-        if len(h) == 2 and read(PREMISE) == text.strip():
-            PREMISE.unlink()                            # undoing the opening un-pins it too
+        if len(h) == 2:                                 # undoing the opening un-pins it too
+            unpinned = False
+            for part in (CHARACTER, LORE):
+                if read(part) == text.strip():
+                    part.unlink()
+                    unpinned = True
+            if unpinned:
+                sync_premise(CHARACTER, LORE, PREMISE)
         # Clear per-reply flags so they describe the last reply only
         set_state(overlong=False, shape_ok=True, word_budget=0)
         return text
@@ -1045,6 +1071,9 @@ def game_state():
         "history": history[-60:],
         "history_start": max(0, len(history) - 60),
         "premise": read(PREMISE),
+        "character": read(CHARACTER),
+        "lore": read(LORE),
+        "sheet": read_sheet(ROOT),
         "summary": read(SUMMARY),
         "ledger": load_ledger(),
         "audit": read(AUDIT),
@@ -1310,14 +1339,43 @@ def api_audit():
     except Exception as e:
         return jsonify({"error": str(e)}), 409
 
-@app.route("/api/premise", methods=["POST"])
-def api_premise():
-    body = request.get_json(silent=True) or {}
+def _save_canon_part(part, body):
     text = body.get("text", "")
+    if part.exists():
+        shutil.copy(part, part.with_name(part.name + ".bak"))
     if PREMISE.exists():
         shutil.copy(PREMISE, ROOT / "premise.md.bak")
-    atomic_write(PREMISE, text)
+    atomic_write(part, text)
+    sync_premise(CHARACTER, LORE, PREMISE)
     return jsonify({"ok": True})
+
+@app.route("/api/character", methods=["POST"])
+def api_character():
+    return _save_canon_part(CHARACTER, request.get_json(silent=True) or {})
+
+@app.route("/api/lore", methods=["POST"])
+def api_lore():
+    return _save_canon_part(LORE, request.get_json(silent=True) or {})
+
+@app.route("/api/premise", methods=["POST"])
+def api_premise():
+    """Legacy: edits the lore. The premise is derived from the character and the lore."""
+    return _save_canon_part(LORE, request.get_json(silent=True) or {})
+
+@app.route("/api/sheet", methods=["GET"])
+def api_sheet_get():
+    return jsonify({"fields": read_sheet(ROOT)})
+
+@app.route("/api/sheet", methods=["POST"])
+def api_sheet_save():
+    body = request.get_json(silent=True) or {}
+    try:
+        fields = clean_sheet(body.get("fields"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    atomic_write(ROOT / SHEET_FILE, json.dumps({"fields": fields}, ensure_ascii=False, indent=1))
+    sync_premise(CHARACTER, LORE, PREMISE)
+    return jsonify({"ok": True, "fields": fields})
 
 @app.route("/api/ledger", methods=["POST"])
 def api_ledger_action():
@@ -1401,11 +1459,35 @@ def api_campaigns_manage():
         return jsonify({"error": "invalid name"}), 400
     target = CAMPAIGNS_DIR / name
     if action == "create":
+        if name == LIBRARY_NAME:
+            return jsonify({"error": "reserved name"}), 400
+        starts = {}
+        source = body.get("from")
+        if source:
+            if body.get("character") or body.get("lore"):
+                return jsonify({"error": "choose a source campaign or library entries, not both"}), 400
+            try:
+                starts = read_seed_from_campaign(CAMPAIGNS_DIR, str(source))
+            except FileNotFoundError:
+                return jsonify({"error": f"no campaign named {source}"}), 404
+        else:
+            for kind, field in (("character", "character"), ("lore", "lore")):
+                if body.get(field):
+                    try:
+                        starts[field] = read_library_entry(CAMPAIGNS_DIR, kind, str(body[field]))
+                    except ValueError as e:
+                        return jsonify({"error": str(e)}), 400
+                    except FileNotFoundError:
+                        return jsonify({"error": f"no {field} named {body[field]} in the library"}), 404
         target.mkdir(parents=True, exist_ok=True)
         try:
             (target / "history.jsonl").open("x", encoding="utf-8").close()
         except FileExistsError:
             return jsonify({"error": "campaign exists"}), 409
+        for field, text in starts.items():
+            atomic_write(target / (SHEET_FILE if field == "sheet" else f"{field}.md"), text)
+        if starts:
+            sync_premise(target / "character.md", target / "lore.md", target / "premise.md")
         return jsonify({"ok": True, "name": name})
     elif action == "duplicate":
         if target.exists():
@@ -1413,6 +1495,26 @@ def api_campaigns_manage():
         shutil.copytree(ROOT, target)
         return jsonify({"ok": True, "name": name})
     return jsonify({"error": "unknown action"}), 400
+
+@app.route("/api/library", methods=["GET"])
+def api_library_get():
+    return jsonify({"characters": list_library(CAMPAIGNS_DIR, "character"),
+                    "lore": list_library(CAMPAIGNS_DIR, "lore")})
+
+@app.route("/api/library", methods=["POST"])
+def api_library_save():
+    body = request.get_json(silent=True) or {}
+    kind = body.get("kind")
+    if kind not in ("character", "lore"):
+        return jsonify({"error": "kind must be character or lore"}), 400
+    try:
+        slug = save_library_entry(CAMPAIGNS_DIR, kind, str(body.get("name") or ""),
+                                  str(body.get("text") or ""), overwrite=bool(body.get("overwrite")))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except FileExistsError:
+        return jsonify({"error": "a library entry with that name already exists"}), 409
+    return jsonify({"ok": True, "name": slug})
 
 @app.route("/api/config", methods=["GET"])
 def api_config_get():
@@ -1458,14 +1560,15 @@ def api_notes_canon(note_id):
             ledger = apply_ledger_ops(load_ledger(strict=True), {"upsert": [note["proposal"]]})
             atomic_write(LEDGER, json.dumps(ledger, ensure_ascii=False, indent=1))
     else:
-        prem = read(PREMISE)
+        lore_text = read(LORE)
         clean_q = analyst.strip_ooc_prefix(note.get("q", ""))
         line = f"- {clean_q}: {note.get('a', '')}"
-        if "## Canon notes" in prem:
+        if "## Canon notes" in lore_text:
             addition = "\n" + line
         else:
             addition = f"\n\n## Canon notes\n{line}"
-        atomic_write(PREMISE, (prem + addition).strip())
+        atomic_write(LORE, (lore_text + addition).strip())
+        sync_premise(CHARACTER, LORE, PREMISE)
     analyst.update_note_canon(ROOT, note_id, True)
     return jsonify({"ok": True})
 
@@ -1496,7 +1599,7 @@ def cli():
           f"/undo /retry /now /context /ledger /rebuild /audit /quit ===\n")
     if not history:
         print("(new campaign — open with your character concept and the opening scene; "
-              "this first message is pinned as the premise)\n")
+              "this first message is pinned as your character; add the world lore in the Premise panel or lore.md)\n")
     else:
         last = next((m for m in reversed(history) if m["role"] == "assistant"), None)
         if last:

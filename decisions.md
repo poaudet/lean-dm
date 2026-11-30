@@ -381,3 +381,15 @@ Decision: a new global setting `arc_debug` (default `false`) is the debug mode. 
 The setting is global-scoped on purpose: it lives in the global settings page, so on a non-loopback host it sits behind the existing global-settings lock and web_password, and a campaign file cannot switch it on. It is a visibility gate for the UI and API, not access control; anyone who can edit settings or read the campaign folder can still see the arc, which is accepted. `active_hook` and the steering fields stay player-facing and are unaffected.
 
 Alternatives considered: a per-campaign flag (a shared or imported campaign file could turn spoilers on); a `?debug=1` query parameter or a toggle on the play screen (one click from the spoilers, the problem this fixes); an environment variable only (not discoverable); owner-only auth (no role model exists, and the arc is not sensitive).
+
+## D-38  Campaign canon is split into character and lore
+
+Decision: The campaign's fixed canon is stored as two files, `character.md` (the player's protagonist) and `lore.md` (the world). `premise.md` is now derived: it is regenerated from the two parts on every save, so the narrator, analyst, ledger and exports keep reading one premise file unchanged. An empty part is omitted. A premise with only one part is that part's text verbatim, so existing campaigns read the same. A legacy `premise.md` with no character or lore file is migrated into `lore.md` on load. The opening message of a new campaign is pinned as the character, not the lore. Promoted canon notes go to the lore. `POST /api/character` and `POST /api/lore` save one part each; `POST /api/premise` remains and edits the lore.
+
+Alternatives considered: one premise with section markers (fragile to hand edits); pinning the opening message as the lore (a first message is usually the protagonist concept, and the lore should be deliberate); storing character and lore only in a reusable library (that is the next feature, and a running campaign still needs its own copy).
+
+## D-39  Character sheet fields are pinned or private
+
+Decision: A campaign can keep a character sheet of labeled fields in `sheet.json`. Each field has a pinned flag. Only pinned fields are composed into the premise, under their own labeled section between the character and the lore, so the narrator and the analyst see them. Unpinned fields are stored and shown to the player on the play screen, but never reach the model. Limits are 30 fields, 60-character labels, 600-character text, and 1500 characters for pinned fields together, enforced by the server. Starting a campaign from another copies only its pinned fields. The library does not store sheets. The model never pins or unpins a field.
+
+Alternatives considered: all fields always in the premise (long background can pull the director off course); sheet sections inside character.md (fragile to parse and edit); carrying unpinned fields to a new campaign (the same leak the history rule was written to prevent).
