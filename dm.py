@@ -54,9 +54,13 @@ import arc
 import steering
 from campaign import (
     LIBRARY_NAME,
+    SHEET_FILE,
     Campaign,
+    clean_sheet,
     list_library,
     read_library_entry,
+    read_seed_from_campaign,
+    read_sheet,
     save_library_entry,
     sync_premise,
 )
@@ -1069,6 +1073,7 @@ def game_state():
         "premise": read(PREMISE),
         "character": read(CHARACTER),
         "lore": read(LORE),
+        "sheet": read_sheet(ROOT),
         "summary": read(SUMMARY),
         "ledger": load_ledger(),
         "audit": read(AUDIT),
@@ -1357,6 +1362,21 @@ def api_premise():
     """Legacy: edits the lore. The premise is derived from the character and the lore."""
     return _save_canon_part(LORE, request.get_json(silent=True) or {})
 
+@app.route("/api/sheet", methods=["GET"])
+def api_sheet_get():
+    return jsonify({"fields": read_sheet(ROOT)})
+
+@app.route("/api/sheet", methods=["POST"])
+def api_sheet_save():
+    body = request.get_json(silent=True) or {}
+    try:
+        fields = clean_sheet(body.get("fields"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    atomic_write(ROOT / SHEET_FILE, json.dumps({"fields": fields}, ensure_ascii=False, indent=1))
+    sync_premise(CHARACTER, LORE, PREMISE)
+    return jsonify({"ok": True, "fields": fields})
+
 @app.route("/api/ledger", methods=["POST"])
 def api_ledger_action():
     body = request.get_json(silent=True) or {}
@@ -1442,21 +1462,30 @@ def api_campaigns_manage():
         if name == LIBRARY_NAME:
             return jsonify({"error": "reserved name"}), 400
         starts = {}
-        for kind, field in (("character", "character"), ("lore", "lore")):
-            if body.get(field):
-                try:
-                    starts[field] = read_library_entry(CAMPAIGNS_DIR, kind, str(body[field]))
-                except ValueError as e:
-                    return jsonify({"error": str(e)}), 400
-                except FileNotFoundError:
-                    return jsonify({"error": f"no {field} named {body[field]} in the library"}), 404
+        source = body.get("from")
+        if source:
+            if body.get("character") or body.get("lore"):
+                return jsonify({"error": "choose a source campaign or library entries, not both"}), 400
+            try:
+                starts = read_seed_from_campaign(CAMPAIGNS_DIR, str(source))
+            except FileNotFoundError:
+                return jsonify({"error": f"no campaign named {source}"}), 404
+        else:
+            for kind, field in (("character", "character"), ("lore", "lore")):
+                if body.get(field):
+                    try:
+                        starts[field] = read_library_entry(CAMPAIGNS_DIR, kind, str(body[field]))
+                    except ValueError as e:
+                        return jsonify({"error": str(e)}), 400
+                    except FileNotFoundError:
+                        return jsonify({"error": f"no {field} named {body[field]} in the library"}), 404
         target.mkdir(parents=True, exist_ok=True)
         try:
             (target / "history.jsonl").open("x", encoding="utf-8").close()
         except FileExistsError:
             return jsonify({"error": "campaign exists"}), 409
         for field, text in starts.items():
-            atomic_write(target / f"{field}.md", text)
+            atomic_write(target / (SHEET_FILE if field == "sheet" else f"{field}.md"), text)
         if starts:
             sync_premise(target / "character.md", target / "lore.md", target / "premise.md")
         return jsonify({"ok": True, "name": name})

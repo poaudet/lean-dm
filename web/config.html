@@ -57,6 +57,10 @@
       <label for="campaign-lore">with lore</label>
       <select id="campaign-lore"></select>
     </div>
+    <div class="row">
+      <label for="campaign-from">Or continue from campaign (character, lore and a short summary; never the history)</label>
+      <select id="campaign-from"></select>
+    </div>
     <div class="err" id="e_campaign"></div>
     <button data-action="switch-campaign">Switch &amp; restart</button>
     <button class="ghost" data-action="restart">Restart server</button>
@@ -117,11 +121,28 @@ async function loadCampaigns(selected) {
     $('campaign-select').innerHTML = d.campaigns.map(name =>
       `<option value="${esc(name)}">${esc(name)}</option>`).join('');
     $('campaign-select').value = selected ?? d.current;
+    const from = $('campaign-from');
+    const keep = from.value;
+    from.innerHTML = '<option value="">(none)</option>' + d.campaigns.map(name =>
+      '<option value="' + esc(name) + '">' + esc(name) + '</option>').join('');
+    from.value = keep;
     return true;
   } catch (err) {
     $('e_campaign').textContent = err.message;
     return false;
   }
+}
+
+function campaignStartBody() {
+  const from = $('campaign-from').value;
+  const fromLibrary = !from;
+  return {
+    action: 'create',
+    name: $('campaign-new').value,
+    from: from,
+    character: fromLibrary ? $('campaign-character').value : '',
+    lore: fromLibrary ? $('campaign-lore').value : ''
+  };
 }
 
 async function createCampaign() {
@@ -131,8 +152,7 @@ async function createCampaign() {
     const r = await fetch('/api/campaigns', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'create', name: $('campaign-new').value,
-        character: $('campaign-character').value, lore: $('campaign-lore').value })
+      body: JSON.stringify(campaignStartBody())
     });
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || 'Could not create campaign');
