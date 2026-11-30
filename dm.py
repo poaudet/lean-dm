@@ -54,10 +54,13 @@ import arc
 import steering
 from campaign import (
     LIBRARY_NAME,
+    SHEET_FILE,
     Campaign,
+    clean_sheet,
     list_library,
     read_library_entry,
     read_seed_from_campaign,
+    read_sheet,
     save_library_entry,
     sync_premise,
 )
@@ -1070,6 +1073,7 @@ def game_state():
         "premise": read(PREMISE),
         "character": read(CHARACTER),
         "lore": read(LORE),
+        "sheet": read_sheet(ROOT),
         "summary": read(SUMMARY),
         "ledger": load_ledger(),
         "audit": read(AUDIT),
@@ -1358,6 +1362,21 @@ def api_premise():
     """Legacy: edits the lore. The premise is derived from the character and the lore."""
     return _save_canon_part(LORE, request.get_json(silent=True) or {})
 
+@app.route("/api/sheet", methods=["GET"])
+def api_sheet_get():
+    return jsonify({"fields": read_sheet(ROOT)})
+
+@app.route("/api/sheet", methods=["POST"])
+def api_sheet_save():
+    body = request.get_json(silent=True) or {}
+    try:
+        fields = clean_sheet(body.get("fields"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    atomic_write(ROOT / SHEET_FILE, json.dumps({"fields": fields}, ensure_ascii=False, indent=1))
+    sync_premise(CHARACTER, LORE, PREMISE)
+    return jsonify({"ok": True, "fields": fields})
+
 @app.route("/api/ledger", methods=["POST"])
 def api_ledger_action():
     body = request.get_json(silent=True) or {}
@@ -1466,7 +1485,7 @@ def api_campaigns_manage():
         except FileExistsError:
             return jsonify({"error": "campaign exists"}), 409
         for field, text in starts.items():
-            atomic_write(target / f"{field}.md", text)
+            atomic_write(target / (SHEET_FILE if field == "sheet" else f"{field}.md"), text)
         if starts:
             sync_premise(target / "character.md", target / "lore.md", target / "premise.md")
         return jsonify({"ok": True, "name": name})
