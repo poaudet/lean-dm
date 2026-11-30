@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import pathlib
+import re
 import threading
 from os import PathLike
 
@@ -59,3 +60,49 @@ def sync_premise(character: pathlib.Path, lore: pathlib.Path, premise: pathlib.P
         atomic_write(premise, text)
     elif premise.exists():
         premise.unlink()
+
+
+LIBRARY_NAME = "_library"
+LIBRARY_KINDS = {"character": "characters", "lore": "lore"}
+
+
+def library_slug(name: str) -> str:
+    """A safe file name for a library entry. Raises ValueError if nothing usable is left."""
+    slug = re.sub(r"[^\w.\-]+", "_", name.strip()).strip("._")[:80]
+    if not slug:
+        raise ValueError("name must contain a letter or a digit")
+    return slug
+
+
+def _library_folder(campaigns_dir: str | PathLike[str], kind: str) -> pathlib.Path:
+    return pathlib.Path(campaigns_dir) / LIBRARY_NAME / LIBRARY_KINDS[kind]
+
+
+def list_library(campaigns_dir: str | PathLike[str], kind: str) -> list[str]:
+    folder = _library_folder(campaigns_dir, kind)
+    if not folder.is_dir():
+        return []
+    return sorted(p.stem for p in folder.glob("*.md"))
+
+
+def read_library_entry(campaigns_dir: str | PathLike[str], kind: str, name: str) -> str:
+    """Text of one library entry. Raises ValueError for a bad name, FileNotFoundError if missing."""
+    path = _library_folder(campaigns_dir, kind) / f"{library_slug(name)}.md"
+    if not path.is_file():
+        raise FileNotFoundError(name)
+    return path.read_text(encoding="utf-8").strip()
+
+
+def save_library_entry(campaigns_dir: str | PathLike[str], kind: str, name: str, text: str,
+                       overwrite: bool = False) -> str:
+    """Save one library entry and return its slug. Raises FileExistsError unless overwrite is set."""
+    if not text.strip():
+        raise ValueError("text is empty")
+    folder = _library_folder(campaigns_dir, kind)
+    slug = library_slug(name)
+    path = folder / f"{slug}.md"
+    if path.exists() and not overwrite:
+        raise FileExistsError(slug)
+    folder.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, text.strip() + "\n")
+    return slug

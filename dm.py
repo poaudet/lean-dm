@@ -52,7 +52,14 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 import analyst
 import arc
 import steering
-from campaign import Campaign, sync_premise
+from campaign import (
+    LIBRARY_NAME,
+    Campaign,
+    list_library,
+    read_library_entry,
+    save_library_entry,
+    sync_premise,
+)
 from config import SETTINGS_PATH, cfg
 from ledger import KINDS as KINDS
 from ledger import _lst as _lst
@@ -1432,11 +1439,26 @@ def api_campaigns_manage():
         return jsonify({"error": "invalid name"}), 400
     target = CAMPAIGNS_DIR / name
     if action == "create":
+        if name == LIBRARY_NAME:
+            return jsonify({"error": "reserved name"}), 400
+        starts = {}
+        for kind, field in (("character", "character"), ("lore", "lore")):
+            if body.get(field):
+                try:
+                    starts[field] = read_library_entry(CAMPAIGNS_DIR, kind, str(body[field]))
+                except ValueError as e:
+                    return jsonify({"error": str(e)}), 400
+                except FileNotFoundError:
+                    return jsonify({"error": f"no {field} named {body[field]} in the library"}), 404
         target.mkdir(parents=True, exist_ok=True)
         try:
             (target / "history.jsonl").open("x", encoding="utf-8").close()
         except FileExistsError:
             return jsonify({"error": "campaign exists"}), 409
+        for field, text in starts.items():
+            atomic_write(target / f"{field}.md", text)
+        if starts:
+            sync_premise(target / "character.md", target / "lore.md", target / "premise.md")
         return jsonify({"ok": True, "name": name})
     elif action == "duplicate":
         if target.exists():
@@ -1444,6 +1466,26 @@ def api_campaigns_manage():
         shutil.copytree(ROOT, target)
         return jsonify({"ok": True, "name": name})
     return jsonify({"error": "unknown action"}), 400
+
+@app.route("/api/library", methods=["GET"])
+def api_library_get():
+    return jsonify({"characters": list_library(CAMPAIGNS_DIR, "character"),
+                    "lore": list_library(CAMPAIGNS_DIR, "lore")})
+
+@app.route("/api/library", methods=["POST"])
+def api_library_save():
+    body = request.get_json(silent=True) or {}
+    kind = body.get("kind")
+    if kind not in ("character", "lore"):
+        return jsonify({"error": "kind must be character or lore"}), 400
+    try:
+        slug = save_library_entry(CAMPAIGNS_DIR, kind, str(body.get("name") or ""),
+                                  str(body.get("text") or ""), overwrite=bool(body.get("overwrite")))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except FileExistsError:
+        return jsonify({"error": "a library entry with that name already exists"}), 409
+    return jsonify({"ok": True, "name": slug})
 
 @app.route("/api/config", methods=["GET"])
 def api_config_get():

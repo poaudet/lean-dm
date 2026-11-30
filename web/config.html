@@ -51,6 +51,12 @@
       <input id="campaign-new" type="text">
       <button class="ghost" data-action="create-campaign">Create campaign</button>
     </div>
+    <div class="row">
+      <label for="campaign-character">Start from character</label>
+      <select id="campaign-character"></select>
+      <label for="campaign-lore">with lore</label>
+      <select id="campaign-lore"></select>
+    </div>
     <div class="err" id="e_campaign"></div>
     <button data-action="switch-campaign">Switch &amp; restart</button>
     <button class="ghost" data-action="restart">Restart server</button>
@@ -84,6 +90,23 @@ async function load() {
   renderGroups();
   render();
   await loadCampaigns();
+  await loadLibrary();
+}
+
+async function loadLibrary() {
+  try {
+    const r = await fetch('/api/library');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not load the library');
+    for (const [id, names] of [['campaign-character', d.characters], ['campaign-lore', d.lore]]) {
+      const current = $(id).value;
+      $(id).innerHTML = '<option value="">(none)</option>' + names.map(name =>
+        '<option value="' + esc(name) + '">' + esc(name) + '</option>').join('');
+      $(id).value = current;
+    }
+  } catch (err) {
+    $('e_campaign').textContent = err.message;
+  }
 }
 
 async function loadCampaigns(selected) {
@@ -108,7 +131,8 @@ async function createCampaign() {
     const r = await fetch('/api/campaigns', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'create', name: $('campaign-new').value })
+      body: JSON.stringify({ action: 'create', name: $('campaign-new').value,
+        character: $('campaign-character').value, lore: $('campaign-lore').value })
     });
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || 'Could not create campaign');
