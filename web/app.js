@@ -586,6 +586,9 @@ function refresh(full = true) {
 
     // Quick controls sync
     if ($('qc-diff') && s.difficulty) $('qc-diff').value = s.difficulty;
+    if ($('qc-preset') && s.style_presets) {
+      $('qc-preset').innerHTML = s.style_presets.map(n => '<option value="' + n + '">' + (n === 'none' ? 'preset: none' : n) + '</option>').join('');
+    }
     if ($('qc-preset') && s.style_preset) $('qc-preset').value = s.style_preset;
 
     // Undo / Retry guards

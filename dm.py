@@ -77,7 +77,7 @@ from campaign import (
     sync_premise,
     write_scene,
 )
-from config import SETTINGS_PATH, cfg
+from config import SETTINGS_PATH, cfg, read_style_preset, style_names
 from ledger import KINDS as KINDS
 from ledger import _lst as _lst
 from ledger import apply_ledger_ops, render_ledger
@@ -1069,6 +1069,7 @@ def game_state():
         "lore": read(LORE),
         "sheet": read_sheet(ROOT),
         "image_enabled": bool(cfg.image_enabled),
+        "style_presets": ["none"] + style_names(),
         "scene_indices": list_scene_indices(ROOT),
         "summary": read(SUMMARY),
         "ledger": load_ledger(),
@@ -1368,9 +1369,9 @@ def visual_model():
 def scene_style_text():
     parts = []
     if cfg.style_enabled and cfg.style_preset and cfg.style_preset != "none":
-        style_file = pathlib.Path(__file__).parent / "styles" / f"{cfg.style_preset}.md"
-        if style_file.is_file():
-            parts.append(style_file.read_text(encoding="utf-8").strip())
+        preset_text = read_style_preset(cfg.style_preset)
+        if preset_text:
+            parts.append(preset_text)
     if cfg.style_enabled and cfg.style_notes.strip():
         parts.append(cfg.style_notes.strip())
     return "\n".join(parts)
