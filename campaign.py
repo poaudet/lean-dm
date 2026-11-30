@@ -4,9 +4,10 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+import shutil
 import threading
 from os import PathLike
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from storage import atomic_write
 
@@ -207,3 +208,155 @@ def pinned_text(fields: list[SheetField]) -> str:
         if field["pinned"]:
             lines.append(f"- {field['label']}: {field['text']}" if field["text"] else f"- {field['label']}")
     return "\n".join(lines)
+
+
+SCENE_FILE = "scene.json"
+SCENE_IMAGE = "image.png"
+SCENE_KEYS = ("subject", "setting", "composition", "lighting", "mood", "style")
+FENCE = "\x60\x60\x60"
+
+SCENE_SYSTEM = (
+    "ROLE: You are the visual director of a text RPG. You turn one moment of the story into a picture brief.\n"
+    "INPUTS: PREMISE (fixed canon, including pinned traits and appearances), WRITING STYLE, and the EXCHANGES "
+    "the player has already read, oldest first.\n"
+    "TASK: Describe the scene of the LAST narrator reply as the text shows it. Output only JSON.\n"
+    "RULES:\n"
+    "1. Use only what the exchanges and the premise state. Never add a detail they do not state; name such gaps in not_shown.\n"
+    "2. Never reveal anything hidden: no plans, secrets, or future events.\n"
+    "3. For each character, give the appearance stated in the premise or the text. If none is stated, leave it empty.\n"
+    "4. Keep every field short.\n"
+    "OUTPUT: one JSON object with keys subject, setting, composition, lighting, mood, style (strings), "
+    "characters (array of objects with name and appearance), and not_shown (array of strings)."
+)
+
+ASK_SYSTEM = (
+    "ROLE: You answer questions about one picture of a scene in a text RPG.\n"
+    "INPUTS: the PREMISE, the WRITING STYLE, the EXCHANGES, the SCENE BRIEF, the PICTURE PROMPT, and EARLIER QUESTIONS.\n"
+    "TASK: Answer the player's question about what the picture shows and why.\n"
+    "RULES:\n"
+    "1. Answer only from the inputs. If the answer is not in them, say it is not shown or not specified.\n"
+    "2. Never invent details, and never reveal hidden plans or future events.\n"
+    "3. You cannot change the picture or its prompt. If the player asks for a change, say the picture follows "
+    "the story, and offer to explain what the story shows.\n"
+    "4. Answer in two or three sentences, as plain text (no JSON)."
+)
+
+
+def scene_dir(root: pathlib.Path, index: int) -> pathlib.Path:
+    return root / "scenes" / str(index)
+
+
+def scene_image_path(root: pathlib.Path, index: int) -> pathlib.Path:
+    return scene_dir(root, index) / SCENE_IMAGE
+
+
+def read_scene(root: pathlib.Path, index: int) -> dict[str, Any] | None:
+    path = scene_dir(root, index) / SCENE_FILE
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_scene(root: pathlib.Path, index: int, data: dict[str, Any]) -> None:
+    folder = scene_dir(root, index)
+    folder.mkdir(parents=True, exist_ok=True)
+    atomic_write(folder / SCENE_FILE, json.dumps(data, ensure_ascii=False, indent=1))
+
+
+def list_scene_indices(root: pathlib.Path) -> list[int]:
+    base = root / "scenes"
+    if not base.is_dir():
+        return []
+    return sorted(int(p.name) for p in base.iterdir() if p.name.isdigit() and (p / SCENE_IMAGE).is_file())
+
+
+def prune_scenes(root: pathlib.Path, keep_below: int) -> None:
+    """Remove the pictures of replies at or after keep_below (used by undo and retry)."""
+    base = root / "scenes"
+    if not base.is_dir():
+        return
+    for p in base.iterdir():
+        if p.name.isdigit() and int(p.name) >= keep_below:
+            shutil.rmtree(p)
+
+
+def recent_exchanges(history: list[dict[str, str]], index: int, count: int = 3) -> list[dict[str, str]]:
+    """The visible turns that lead up to the reply at index, oldest first."""
+    start = max(0, index - 2 * count + 1)
+    return [m for m in history[start:index + 1] if m.get("role") in ("user", "assistant")]
+
+
+def scene_packet(premise: str, style: str, exchanges: list[dict[str, str]], reply_index: int) -> dict[str, Any]:
+    """Everything the visual director is given. Frozen when the picture is requested."""
+    return {"premise": premise, "style": style, "exchanges": exchanges, "reply_index": reply_index}
+
+
+def scene_messages(packet: dict[str, Any]) -> list[dict[str, str]]:
+    lines = ["PREMISE:", str(packet["premise"]), "", "WRITING STYLE:", str(packet["style"]) or "(none)", "",
+             "EXCHANGES (oldest first):"]
+    for m in packet["exchanges"]:
+        label = "PLAYER" if m["role"] == "user" else "NARRATOR"
+        lines.append(f"{label}: {m['content']}")
+    return [{"role": "system", "content": SCENE_SYSTEM}, {"role": "user", "content": "\n".join(lines)}]
+
+
+def strip_code_fence(raw: str) -> str:
+    text = raw.strip()
+    if text.startswith(FENCE):
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+        text = text.rsplit(FENCE, 1)[0]
+    return text.strip()
+
+
+def parse_scene(data: object) -> dict[str, Any]:
+    """Validate the visual director's JSON. Raises ValueError with a readable message."""
+    if not isinstance(data, dict):
+        raise ValueError("the scene description must be an object")
+    scene: dict[str, Any] = {key: str(data.get(key) or "").strip() for key in SCENE_KEYS}
+    if not scene["subject"]:
+        raise ValueError("the scene description has no subject")
+    characters: list[dict[str, str]] = []
+    raw_characters = data.get("characters")
+    if isinstance(raw_characters, list):
+        for item in raw_characters:
+            if isinstance(item, dict) and str(item.get("name") or "").strip():
+                characters.append({"name": str(item["name"]).strip(),
+                                   "appearance": str(item.get("appearance") or "").strip()})
+    scene["characters"] = characters
+    gaps = data.get("not_shown")
+    scene["not_shown"] = [str(g).strip() for g in gaps if str(g).strip()] if isinstance(gaps, list) else []
+    return scene
+
+
+def build_image_prompt(scene: dict[str, Any]) -> str:
+    """The picture prompt, built in code from the scene description. Read-only by design."""
+    parts = ["Illustration of one moment from a story."]
+    if scene.get("style"):
+        parts.append("Style: " + str(scene["style"]) + ".")
+    parts.append(str(scene["subject"]).rstrip(".") + ".")
+    for key, label in (("setting", "Setting"), ("composition", "Composition"),
+                       ("lighting", "Lighting"), ("mood", "Mood")):
+        if scene.get(key):
+            parts.append(f"{label}: {scene[key]}.")
+    for character in scene.get("characters") or []:
+        line = str(character["name"])
+        if character.get("appearance"):
+            line += ": " + str(character["appearance"])
+        parts.append("Character " + line + ".")
+    parts.append("No text, captions, or logos in the image.")
+    return " ".join(parts)
+
+
+def ask_messages(packet: dict[str, Any], scene: dict[str, Any], prompt: str,
+                 qa: list[dict[str, str]], question: str) -> list[dict[str, str]]:
+    base = scene_messages(packet)[1]["content"]
+    earlier = "\n".join(f"PLAYER: {item['q']}\nDIRECTOR: {item['a']}" for item in qa[-6:])
+    body = (base + "\n\nSCENE BRIEF (JSON):\n" + json.dumps(scene, ensure_ascii=False)
+            + "\n\nPICTURE PROMPT:\n" + prompt
+            + ("\n\nEARLIER QUESTIONS:\n" + earlier if earlier else "")
+            + "\n\nQUESTION:\n" + question)
+    return [{"role": "system", "content": ASK_SYSTEM}, {"role": "user", "content": body}]

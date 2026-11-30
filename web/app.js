@@ -92,9 +92,97 @@ function renderLog(s) {
       div.textContent = 'folded above into chapters';
       log.appendChild(div);
     }
-    addMsg(m.role === 'user' ? 'user' : 'dm', m.content);
+    const msgEl = addMsg(m.role === 'user' ? 'user' : 'dm', m.content);
+    if (m.role !== 'user') addPictureControls(msgEl, absoluteIdx, idx === s.history.length - 1, s);
   });
   toBottom();
+}
+
+function addPictureControls(msgEl, index, isLatest, s) {
+  const hasPicture = (s.scene_indices || []).indexOf(index) !== -1;
+  if (!hasPicture && !(isLatest && s.image_enabled)) return;
+  const bar = document.createElement('div');
+  bar.className = 'picture-bar';
+  const button = document.createElement('button');
+  button.className = 'ghost';
+  if (hasPicture) {
+    button.textContent = 'Show picture';
+    button.addEventListener('click', () => showPicture(msgEl, index));
+  } else {
+    button.textContent = 'Illustrate this scene';
+    button.addEventListener('click', () => illustrate(index, button));
+  }
+  bar.appendChild(button);
+  msgEl.appendChild(bar);
+}
+
+function illustrate(index, button) {
+  button.disabled = true;
+  button.textContent = 'Making the picture…';
+  const restore = () => { button.disabled = false; button.textContent = 'Illustrate this scene'; };
+  fetch('/api/scene/' + index, { method: 'POST' })
+    .then(r => r.json().then(d => ({ ok: r.ok, d })))
+    .then(({ ok, d }) => {
+      if (ok && d.ok) { toast('Picture ready', 'success'); return refresh(true); }
+      toast(d.error || 'Could not make the picture', 'err');
+      restore();
+    })
+    .catch(() => { toast('Could not make the picture', 'err'); restore(); });
+}
+
+function showPicture(msgEl, index) {
+  const open = msgEl.querySelector('.picture-panel');
+  if (open) { open.remove(); return; }
+  const panel = document.createElement('div');
+  panel.className = 'picture-panel';
+  const img = document.createElement('img');
+  img.src = '/api/scene/' + index + '/image';
+  img.alt = 'Picture of this scene';
+  img.style.maxWidth = '100%';
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = 'How this picture was described (read-only)';
+  const promptText = document.createElement('pre');
+  promptText.style.whiteSpace = 'pre-wrap';
+  details.append(summary, promptText);
+  const qa = document.createElement('div');
+  const askRow = document.createElement('div');
+  const question = document.createElement('input');
+  question.placeholder = 'Ask about this scene (the picture cannot be changed)';
+  question.maxLength = 500;
+  question.style.width = '70%';
+  const ask = document.createElement('button');
+  ask.className = 'ghost';
+  ask.textContent = 'Ask';
+  askRow.append(question, ask);
+  const addQa = (q, a) => {
+    const row = document.createElement('p');
+    const who = document.createElement('strong');
+    who.textContent = q;
+    row.append(who, document.createElement('br'), document.createTextNode(a));
+    qa.appendChild(row);
+  };
+  ask.addEventListener('click', () => {
+    const text = question.value.trim();
+    if (!text) return;
+    ask.disabled = true;
+    fetch('/api/scene/' + index + '/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: text })
+    }).then(r => r.json().then(d => ({ ok: r.ok, d }))).then(({ ok, d }) => {
+      if (ok && d.ok) { addQa(text, d.answer); question.value = ''; }
+      else toast(d.error || 'Could not get an answer', 'err');
+    }).catch(() => toast('Could not get an answer', 'err'))
+      .finally(() => { ask.disabled = false; });
+  });
+  panel.append(img, details, qa, askRow);
+  msgEl.appendChild(panel);
+  fetch('/api/scene/' + index).then(r => r.json()).then(d => {
+    if (!d.scene) return;
+    promptText.textContent = d.scene.prompt || '';
+    (d.scene.qa || []).forEach(item => addQa(item.q, item.a));
+  }).catch(() => {});
 }
 
 // Context meter update
@@ -234,7 +322,11 @@ function renderSheetEditor() {
   const save = document.createElement('button');
   save.textContent = 'Save sheet';
   save.addEventListener('click', saveSheet);
-  holder.append(status, add, save);
+  const appearance = document.createElement('button');
+  appearance.className = 'ghost';
+  appearance.textContent = 'Add appearance';
+  appearance.addEventListener('click', () => { sheetFields.push({ label: 'Appearance', text: '', pinned: true }); sheetDirty = true; renderSheetEditor(); });
+  holder.append(status, add, appearance, save);
   updateSheetStatus();
 }
 

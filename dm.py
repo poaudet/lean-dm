@@ -29,6 +29,7 @@ Everything before the last message is append-only, so provider prefix caching ca
 Dependencies: pip install flask requests
 """
 
+import base64
 import hmac
 import html
 import io
@@ -56,13 +57,25 @@ from campaign import (
     LIBRARY_NAME,
     SHEET_FILE,
     Campaign,
+    ask_messages,
+    build_image_prompt,
     clean_sheet,
     list_library,
+    list_scene_indices,
+    parse_scene,
+    prune_scenes,
     read_library_entry,
+    read_scene,
     read_seed_from_campaign,
     read_sheet,
+    recent_exchanges,
     save_library_entry,
+    scene_image_path,
+    scene_messages,
+    scene_packet,
+    strip_code_fence,
     sync_premise,
+    write_scene,
 )
 from config import SETTINGS_PATH, cfg
 from ledger import KINDS as KINDS
@@ -904,6 +917,7 @@ def run_turn(text="", stream=False, lock_acquired=False, retry=False, rerun_anal
             new = json.dumps({"role": "assistant", "content": dm}, ensure_ascii=False)
             append_jsonl(UNDONE, lines[-1:])
             atomic_write(HISTORY, "".join(line + "\n" for line in lines[:-1]) + new + "\n")
+            prune_scenes(ROOT, len(lines) - 1)
         else:
             append_jsonl(HISTORY, [user, {"role": "assistant", "content": dm}])
             if not history and not read(CHARACTER) and not read(LORE):
@@ -978,6 +992,7 @@ def undo_turn():
         analyst.truncate_briefs(ROOT, len(h) - 2)
         append_jsonl(UNDONE, lines[-2:])
         atomic_write(HISTORY, "".join(line + "\n" for line in lines[:-2]))
+        prune_scenes(ROOT, len(lines) - 2)
         text = h[-2]["content"]
         if len(h) == 2:                                 # undoing the opening un-pins it too
             unpinned = False
@@ -1074,6 +1089,8 @@ def game_state():
         "character": read(CHARACTER),
         "lore": read(LORE),
         "sheet": read_sheet(ROOT),
+        "image_enabled": bool(cfg.image_enabled),
+        "scene_indices": list_scene_indices(ROOT),
         "summary": read(SUMMARY),
         "ledger": load_ledger(),
         "audit": read(AUDIT),
@@ -1361,6 +1378,132 @@ def api_lore():
 def api_premise():
     """Legacy: edits the lore. The premise is derived from the character and the lore."""
     return _save_canon_part(LORE, request.get_json(silent=True) or {})
+
+# ---------------- visual director (pictures on demand) ----------------
+
+SCENE_LOCK = threading.Lock()
+
+def visual_model():
+    return cfg.visual_model or cfg.model
+
+def scene_style_text():
+    parts = []
+    if cfg.style_enabled and cfg.style_preset and cfg.style_preset != "none":
+        style_file = pathlib.Path(__file__).parent / "styles" / f"{cfg.style_preset}.md"
+        if style_file.is_file():
+            parts.append(style_file.read_text(encoding="utf-8").strip())
+    if cfg.style_enabled and cfg.style_notes.strip():
+        parts.append(cfg.style_notes.strip())
+    return "\n".join(parts)
+
+def generate_image(prompt):
+    """Ask the image model for one picture; returns the image bytes."""
+    if not cfg.image_model:
+        raise ApiError("no image model is set in Settings")
+    payload = {"model": cfg.image_model, "messages": [{"role": "user", "content": prompt}],
+               "modalities": ["image", "text"], "stream": False}
+    def go():
+        r = _raw_post(payload, timeout=180)
+        try:
+            data = r.json()
+        except ValueError:
+            raise ApiError("non-JSON image response", retry=True)
+        if not isinstance(data, dict):
+            raise ApiError("unexpected image response")
+        if data.get("error"):
+            raise ApiError(f"image API error: {str(data['error'])[:300]}")
+        msg = ((data.get("choices") or [{}])[0].get("message")) or {}
+        images = msg.get("images") or []
+        url = ""
+        if images and isinstance(images[0], dict):
+            url = str(((images[0].get("image_url") or {}).get("url")) or "")
+        if not url.startswith("data:image/") or ";base64," not in url:
+            raise ApiError("the image model returned no picture")
+        try:
+            return base64.b64decode(url.split(";base64,", 1)[1])
+        except ValueError:
+            raise ApiError("the picture data was not valid base64")
+    return _with_retries(go)
+
+def make_scene(index):
+    """Describe the scene of one narrator reply, then make its picture.
+
+    A description left by an earlier failed try is reused, so the same prompt is retried.
+    """
+    existing = read_scene(ROOT, index)
+    if existing and existing.get("prompt") and existing.get("packet"):
+        packet, scene, prompt = existing["packet"], existing["scene"], existing["prompt"]
+    else:
+        history = load_history()
+        if index < 0 or index >= len(history) or history[index]["role"] != "assistant":
+            raise LookupError("no narrator reply at that index")
+        packet = scene_packet(read(PREMISE), scene_style_text(), recent_exchanges(history, index), index)
+        raw = chat_complete(scene_messages(packet), model=visual_model(), track=False)
+        scene = parse_scene(json.loads(strip_code_fence(raw)))
+        prompt = build_image_prompt(scene)
+        write_scene(ROOT, index, {"packet": packet, "scene": scene, "prompt": prompt, "qa": []})
+    scene_image_path(ROOT, index).write_bytes(generate_image(prompt))
+    return scene
+
+def ask_scene(index, question):
+    """Answer a question about the picture. The prompt and the picture never change."""
+    record = read_scene(ROOT, index)
+    if record is None:
+        raise LookupError("no picture for that reply")
+    qa = record.get("qa") or []
+    messages = ask_messages(record["packet"], record["scene"], record["prompt"], qa, question)
+    answer = chat_complete(messages, model=visual_model(), track=False).strip()
+    record["qa"] = qa + [{"q": question, "a": answer}]
+    write_scene(ROOT, index, record)
+    return answer
+
+@app.route("/api/scene/<int:index>", methods=["GET"])
+def api_scene_get(index):
+    return jsonify({"index": index, "scene": read_scene(ROOT, index),
+                    "image": scene_image_path(ROOT, index).is_file()})
+
+@app.route("/api/scene/<int:index>", methods=["POST"])
+def api_scene_make(index):
+    if not cfg.image_enabled:
+        return jsonify({"error": "pictures are off; turn them on in Settings"}), 400
+    if not cfg.image_model:
+        return jsonify({"error": "no image model is set in Settings"}), 400
+    if scene_image_path(ROOT, index).is_file():
+        return jsonify({"ok": True, "exists": True})
+    if not SCENE_LOCK.acquire(blocking=False):
+        return jsonify({"error": "a picture is already being made"}), 409
+    try:
+        make_scene(index)
+    except LookupError as e:
+        return jsonify({"error": str(e)}), 404
+    except ValueError as e:
+        return jsonify({"error": f"the visual director's reply could not be used: {e}"}), 502
+    except ApiError as e:
+        return jsonify({"error": str(e)}), 502
+    finally:
+        SCENE_LOCK.release()
+    return jsonify({"ok": True})
+
+@app.route("/api/scene/<int:index>/ask", methods=["POST"])
+def api_scene_ask(index):
+    body = request.get_json(silent=True) or {}
+    question = str(body.get("question") or "").strip()[:500]
+    if not question:
+        return jsonify({"error": "ask a question"}), 400
+    if read_scene(ROOT, index) is None:
+        return jsonify({"error": "no picture for that reply"}), 404
+    try:
+        answer = ask_scene(index, question)
+    except ApiError as e:
+        return jsonify({"error": str(e)}), 502
+    return jsonify({"ok": True, "answer": answer})
+
+@app.route("/api/scene/<int:index>/image", methods=["GET"])
+def api_scene_image(index):
+    path = scene_image_path(ROOT, index)
+    if not path.is_file():
+        return jsonify({"error": "no picture for that reply"}), 404
+    return Response(path.read_bytes(), mimetype="image/png")
 
 @app.route("/api/sheet", methods=["GET"])
 def api_sheet_get():

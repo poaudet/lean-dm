@@ -103,6 +103,13 @@ FIELDS = [
     F("style_push", "Style push (0–100)", "int", 60, "Style", "Style adherence push level.", scope="campaign", min=0, max=100),
     F("style_notes", "Style notes", "text", "", "Style", "Custom notes or instructions for writing style.", scope="campaign"),
     F("style_guard", "Style guard", "bool", False, "Style", "Prevent repetitive openers and overused phrases.", scope="campaign"),
+    # ---- pictures (on demand, off by default)
+    F("image_enabled", "Scene pictures", "bool", False, "Pictures",
+      "Allow on-demand pictures of a narrator reply. Needs an image-capable model below.", scope="global"),
+    F("image_model", "Image model", "str", "", "Pictures",
+      "Model that returns images from chat completions. Empty = pictures unavailable.", scope="global"),
+    F("visual_model", "Visual director model", "str", "", "Pictures",
+      "Writes the scene description for a picture. Empty = narrator model.", scope="global"),
     # ---- analyst & notes
     F("analyst_enabled", "Analyst brief", "bool", False, "Analyst", "Produce director's brief before narrator.", scope="campaign"),
     F("notes_routing", "Notes routing", "bool", True, "Notes",
