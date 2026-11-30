@@ -6,7 +6,7 @@ Doctrine: **Files are the source of truth; context is assembled by code.**
 
 ---
 
-## Features (v4)
+## Features (v5)
 
 - **Verbatim Context & Sliding Window Folding**: Models see the verbatim recent play. Older turns are folded into summary chapters while key facts live in an indexed canon ledger appended to the latest message (provider prefix cache friendly).
 - **Story Arc & Difficulty Pacing (P3)**: Optional 3-act narrative arc (`arc.json`, `arc_snap/`, `records.jsonl`). Per-turn record passes track clock progression, pressure deadlines, and beat resolution. Pure function `allowed_moves()` schedules due antagonist pressure moves with difficulty bending (`story`, `standard`, `hard`). Hard never bends. The complete arc is only exposed in debug mode (`arc_debug: true`, global setting, off by default): then it appears in the collapsed Arc debug panel and `/api/state`, and campaign ZIP exports include it with `?include_arc=1`.
@@ -18,6 +18,11 @@ Doctrine: **Files are the source of truth; context is assembled by code.**
 - **Director's Analyst Brief (P2)**: Optional pre-turn director call producing structured JSON guidance (`briefs.jsonl`) clamped in code (intent, assessment, outcome, plot moves, keep-true items). Fallback never blocks play; its diagnostic category is stored outside the narrator-visible brief.
 - **Out-of-Character (OOC) Notes Routing (P2)**: Messages starting with `//`, `ooc`, or `note to dm:` bypass `history.jsonl` and are answered out of character in `notes.jsonl`. Promoted to canon only upon explicit request.
 - **Writing Style Enforcement & Style Guard (P1)**: Style presets in `styles/` (`subtle`, `pulp`, `noir`, `terse`) with word count ranges, push factor, and style notes. Pure deterministic `style_guard` prevents repetitive sentence openers and overused 3-grams.
+- **Premise as Character and Lore (v5)**: The campaign's fixed canon is split into `character.md` (the player's protagonist) and `lore.md` (the world). `premise.md` is derived from them and is what the narrator and analyst read.
+- **Reusable Character & Lore Library (v5)**: Characters and lore saved under `campaigns/_library/` can start new campaigns. Entries are copied into the campaign, so later library edits never change a running campaign, and one character can start campaigns with different lore.
+- **Start From Another Campaign (v5)**: A new campaign can inherit a source campaign's character, lore, pinned sheet fields and a short recent summary. It never inherits history, analyst briefs, notes, ledger, arc or steering.
+- **Character Sheet with Pinned Fields (v5)**: Labelled fields in `sheet.json`. Pinned fields are composed into the premise, so they steer the narration; unpinned fields are stored for the player and never reach the model. Pinned appearance also reaches the visual director.
+- **On-Demand Pictures (v5)**: A visual director describes one narrator reply from what the player has read, and an image model makes its picture. Off by default (Settings > Pictures). The prompt is shown read-only; questions about the picture never change it. Pictures are removed by undo and retry.
 - **Modern Responsive Web UI & SSE Streaming (P4)**: Dark/light themes, mobile drawer, textarea auto-grow, SSE streaming (`/api/stream`), live stage indicators (`analyzing` → `narrating` → `recording`), premise/ledger/notes editors, HTTP Basic auth, and campaign transcript export.
 
 ---
@@ -47,11 +52,12 @@ lean-dm/
 │   ├── app.js
 │   ├── now.js
 │   └── style.css
-├── decisions.md              # Architecture decision records (D-01 through D-27)
+├── decisions.md              # Architecture decision records (D-01 through D-40)
 ├── Dockerfile                # Container definition
 ├── docker-compose.yaml
 └── campaigns/
     ├── settings.json         # Global settings defaults
+    ├── _library/             # Shared library: characters/ and lore/ entries (`<name>.md`)
     └── <campaign_name>/
         ├── campaign.json     # Per-campaign setting overrides
         ├── history.jsonl     # Append-only conversation transcript (role + content only)
@@ -115,6 +121,9 @@ Settings are stored in `campaigns/settings.json` (override with `DM_SETTINGS`). 
 | `overlong_ratio` | float | `1.5` | global | Reliability | Overlong threshold as a multiple of the word target |
 | `notes_routing` | bool | `true` | campaign | Notes | Intercept OOC notes (`//`, `ooc`, `note to dm:`) |
 | `notes_in_context` | int | `5` | campaign | Notes | Recent OOC answers the narrator is told to treat as true |
+| `image_enabled` | bool | `false` | global | Pictures | Allow on-demand pictures of narrator replies (see D-40) |
+| `image_model` | str | `""` | global | Pictures | Image-capable model (chat completions that return images). Empty = pictures unavailable |
+| `visual_model` | str | `""` | global | Pictures | Visual director model that writes the scene description. Empty = narrator model |
 | `web_password` | secret | `""` | global | App | HTTP Basic authentication password |
 
 Arc recording runs synchronously to keep undo and retry ordered. The unused
@@ -190,7 +199,8 @@ python dm.py --show-context
 - `POST /api/notes/<id>/canon`: Promotes an OOC note or proposal to canon.
 - `GET /api/export/transcript`: Downloads campaign transcript as Markdown.
 - `GET /api/export/campaign.zip`: Downloads campaign archive zip (arc internals excluded by default; `?include_arc=1` includes them only when `arc_debug` is on).
-- `GET /api/campaigns` & `POST /api/campaigns`: List, create, or duplicate campaigns.
+- `GET /api/campaigns` & `POST /api/campaigns`: List, create, or duplicate campaigns. A create may name a library `character` and `lore`, or a source `from` campaign (never both).
+- `GET /api/library` & `POST /api/library`: List library entries, or save one (`{"kind": "character" | "lore", "name", "text", "overwrite"}`). Existing names return 409 unless `overwrite` is set.
 
 ---
 
@@ -217,9 +227,21 @@ Test coverage:
 - `tests/test_wp4_narrator_contract.py`: Reply shape, field meanings, word target, post-check.
 - `tests/test_wp5_prompt_contracts.py`: Analyst, record, planner, ledger and narrator prompt contracts.
 - `tests/test_wp6_wp7_acceptance.py`: Arc validation/retry/logging and ledger alias merge/lookup acceptance.
+- `tests/test_split_premise.py`: Character and lore split, legacy migration, opening message pinned as the character.
+- `tests/test_campaign_library.py`: Library entries, reserved `_library` name, campaigns started from library entries.
+- `tests/test_campaign_from_campaign.py`: Starting from another campaign carries only canon and a short summary.
+- `tests/test_character_sheet.py`: Sheet validation, pinned fields reach the premise, unpinned fields never do.
+- `tests/test_visual_director.py`: On-demand pictures with fake model calls, clarification, and undo cleanup.
 - `docs/playtest.md`: Manual steering and drift/replan playtest procedure.
 
 ---
+
+## Upgrade Notes (v4 to v5)
+
+1. **No action needed for existing campaigns**: a legacy `premise.md` is moved into `lore.md` on first load, and the premise text stays the same.
+2. **New campaigns**: the opening message is pinned as the character. Set the world lore in the Premise panel (or start from the library or another campaign).
+3. **Character sheet, library and pictures are optional**: `sheet.json`, `scenes/` and the library folder are created only when used. Pictures stay off until you enable Settings > Pictures and choose an image-capable model.
+4. **Premise editing**: the Premise panel now has separate Character and Lore editors. `POST /api/premise` still works and edits the lore.
 
 ## Upgrade Notes (v3 to v4)
 
