@@ -267,7 +267,7 @@ function initSide() {
 const SHEET_PINNED_LIMIT = 1500;
 let sheetFields = [];
 let sheetDirty = false;
-let lastSheetJson = '[]';
+let lastSheetJson = null; // null until the first render, so an empty sheet still shows its editor
 
 function sheetPinnedSize() {
   return sheetFields.filter(f => f.pinned).reduce((n, f) => n + f.label.length + f.text.length + 4, 0);
