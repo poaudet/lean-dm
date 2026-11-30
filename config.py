@@ -59,6 +59,63 @@ def F(key, label, type, default, group, help, scope="global", **kw):
     return {"key": key, "label": label, "type": type, "default": default, "group": group, "help": help, "scope": scope, **kw}
 
 
+# ---------------- writing style presets ----------------
+# Built-in presets live in styles/. Custom presets live in styles/custom/, a folder that
+# can be mounted as a volume. A custom file never replaces a built-in name.
+STYLES_DIR = pathlib.Path(__file__).parent / "styles"
+CUSTOM_STYLES_DIR = STYLES_DIR / "custom"
+STYLE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+STYLE_MAX_CHARS = 4000
+_STYLE_WARNINGS = set()
+
+
+def _warn_style(msg):
+    if msg not in _STYLE_WARNINGS:
+        _STYLE_WARNINGS.add(msg)
+        logger.warning(msg)
+
+
+def _style_files():
+    """Preset name -> file. Built-in presets first; a custom file never replaces one."""
+    found = {}
+    for path in sorted(STYLES_DIR.glob("*.md")):
+        if STYLE_NAME.match(path.stem):
+            found[path.stem] = path
+    if CUSTOM_STYLES_DIR.is_dir():
+        for path in sorted(CUSTOM_STYLES_DIR.glob("*.md")):
+            name = path.stem
+            if not STYLE_NAME.match(name):
+                _warn_style(f"custom style {path.name} ignored: use lowercase letters, digits, - and _")
+            elif name in found:
+                _warn_style(f"custom style {path.name} ignored: {name} is a built-in preset")
+            else:
+                found[name] = path
+    return found
+
+
+def style_names():
+    return sorted(_style_files())
+
+
+def read_style_preset(name):
+    """The text of a preset (built-in or custom), or empty if there is no such preset."""
+    path = _style_files().get(name)
+    if path is None:
+        return ""
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return text[:STYLE_MAX_CHARS]
+
+
+def field_options(f):
+    """The choices for a select field. Style presets are read from the folders each time."""
+    if f.get("options_from") == "styles":
+        return ["none"] + style_names()
+    return list(f.get("options") or [])
+
+
 FIELDS = [
     # ---- connection
     F("base_url", "Endpoint", "str", "https://openrouter.ai/api/v1", "Connection", "OpenAI-compatible base URL.", scope="global"),
@@ -97,7 +154,7 @@ FIELDS = [
     # ---- style
     F("style_enabled", "Writing style enforcement", "bool", False, "Style", "Enable writing style enforcement.", scope="campaign"),
     F("style_preset", "Style preset", "select", "none", "Style", "Preset style to apply.",
-      scope="campaign", options=["none", "subtle", "pulp", "noir", "terse"]),
+      scope="campaign", options_from="styles"),
     F("style_words_min", "Min words per reply", "int", 0, "Style", "Minimum words per reply (0 = off).", scope="campaign", min=0),
     F("style_words_max", "Max words per reply", "int", 0, "Style", "Maximum words per reply (0 = off).", scope="campaign", min=0),
     F("style_push", "Style push (0–100)", "int", 60, "Style", "Style adherence push level.", scope="campaign", min=0, max=100),
@@ -208,7 +265,7 @@ class Config:
             return v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on")
         if t == "select":
             s = "" if v is None else str(v).strip()
-            opts = f.get("options") or []
+            opts = field_options(f)
             if opts and s not in opts:
                 raise ValueError(f"must be one of: {', '.join(opts)}")
             return s
@@ -345,7 +402,7 @@ class Config:
                 else:
                     resolved[k] = self._vals.get(k, f["default"])
             return {
-                "fields": FIELDS,
+                "fields": [dict(f, options=field_options(f)) if f.get("options_from") else f for f in FIELDS],
                 "values": resolved,
                 "global_values": {k: ("" if self._by[k]["type"] == "secret" else v) for k, v in self._vals.items()},
                 "campaign_values": {k: ("" if self._by[k]["type"] == "secret" else v) for k, v in self._campaign_vals.items()},

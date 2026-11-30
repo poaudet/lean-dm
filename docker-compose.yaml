@@ -16,3 +16,4 @@ services:
       - DM_TRUST_PROXY=${DM_TRUST_PROXY:-}
     volumes:
       - ./campaigns:/app/campaigns    # source of truth stays on the host
+      # - ./my-styles:/app/styles/custom:ro    # your own style presets: one lowercase .md file each

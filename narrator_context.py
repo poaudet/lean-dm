@@ -1,9 +1,8 @@
 """Assemble the narrator prompt from campaign state and the current action."""
 
 import json
-import pathlib
 
-from config import cfg
+from config import cfg, read_style_preset
 from style_guard import compute_style_guard
 
 # E3: used when no brief supplies a target.
@@ -112,9 +111,9 @@ def assemble_context(history, brief=None, *, folded_count, premise, summary, can
         style_parts = []
         preset = cfg.style_preset
         if preset and preset != "none":
-            preset_file = pathlib.Path(__file__).parent / "styles" / f"{preset}.md"
-            if preset_file.exists():
-                style_parts.append(preset_file.read_text(encoding="utf-8").strip())
+            preset_text = read_style_preset(preset)
+            if preset_text:
+                style_parts.append(preset_text)
         # E3: the brief owns the word target, so the style block drops its own line
         # rather than stating a second number.
         if not brief and (cfg.style_words_min > 0 or cfg.style_words_max > 0):

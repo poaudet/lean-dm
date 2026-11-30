@@ -9,7 +9,7 @@ COPY *.py ./
 COPY styles/ ./styles/
 COPY web/ ./web/
 
-RUN mkdir -p /app/campaigns && chown -R dm:dmd /app
+RUN mkdir -p /app/campaigns /app/styles/custom && chown -R dm:dmd /app
 USER dm
 EXPOSE 7860
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
