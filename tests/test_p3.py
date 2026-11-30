@@ -1,4 +1,5 @@
 """tests/test_p3.py — Hidden arc, clock, difficulty scheduling, and record pass tests."""
+import copy
 import json
 
 import arc
@@ -97,7 +98,10 @@ def test_deadline_slip_table():
 def test_act_boundary_accepted_writes_arc_log(monkeypatch, tmp_path):
     root = tmp_path / "campaigns" / dm.CAMPAIGN
     _init(root)
-    arc.save_arc(root, SAMPLE_ARC)
+    done = copy.deepcopy(SAMPLE_ARC)
+    for b in done["acts"][0]["beats"]:
+        b["status"] = "done"
+    arc.save_arc(root, done)
 
     # Transition Act 1
     arc.transition_act(root, act_n=1, chat_fn=lambda msgs, **kw: '[{"id": "a2b1", "text": "Investigate magistrate", "status": "pending"}]')

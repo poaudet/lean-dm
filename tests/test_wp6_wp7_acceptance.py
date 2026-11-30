@@ -167,7 +167,9 @@ def test_a6_replan_retries_invalid_output_once(monkeypatch):
 
 def test_a6_next_act_fallback_is_logged(tmp_path, monkeypatch):
     _cfg(monkeypatch)
-    state = _arc()
+    state = copy.deepcopy(_arc())
+    for b in state["acts"][0]["beats"]:
+        b["status"] = "done"
     arc.save_arc(tmp_path, state)
 
     def chat(messages, **kwargs):

@@ -395,7 +395,7 @@ def apply_counter_slip(p, difficulty, current_minutes):
     orig = p.get("deadline_minutes", 0)
     cur = p.get("effective_deadline_minutes", orig)
     slip = calculate_deadline_slip(diff, current_minutes, cur)
-    cap = max(cur, int(orig * DEADLINE_MAX_STRETCH.get(diff, 1.5)))
+    cap = int(orig * DEADLINE_MAX_STRETCH.get(diff, 1.5)) if orig > 0 else cur
     p["effective_deadline_minutes"] = min(cur + slip, cap)
 
 
@@ -543,6 +543,10 @@ def normalize_arc(arc):
             if s.get("at_minutes") is None or _num(s.get("at_minutes"), None) is None:
                 continue
             s["at_minutes"] = _num(s["at_minutes"])
+            if not str(s.get("id", "")).strip():
+                s["id"] = f"{p.get('id', 'p')}.s{len(steps) + 1}"
+            if not s.get("status"):
+                s["status"] = "pending"
             steps.append(s)
         p["steps"] = steps
         for key in ("deadline_minutes", "effective_deadline_minutes"):
@@ -1202,6 +1206,11 @@ def transition_act(root, act_n, chat_fn, msg_idx=None, history=None,
     if not active_act:
         return
 
+    open_beats = [b for b in _dicts(active_act.get("beats"))
+                  if b.get("status") in ("pending", "blocked")]
+    if open_beats and not forced:
+        logger.info("Act %d not resolved: %d beat(s) still open", act_n, len(open_beats))
+        return
     active_act["status"] = "resolved"
     records = load_records(root)
     start_msg = max(0, int(active_act.get("started_msg", 0)))

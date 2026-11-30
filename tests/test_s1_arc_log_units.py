@@ -48,7 +48,8 @@ def test_act_boundary_logged_by_msg_idx_and_removed_by_undo(monkeypatch, tmp_pat
             return '[{"id": "a2b1", "text": "Next", "status": "pending"}]'
         if "continuity recorder" in sys_msg:
             calls["rec"] += 1
-            return json.dumps({"elapsed_minutes": 10, "beats_done": [], "pressures": [],
+            done_ids = [b["id"] for b in ARC["acts"][0]["beats"]] if calls["rec"] == 3 else []
+            return json.dumps({"elapsed_minutes": 10, "beats_done": done_ids, "pressures": [],
                                "act_complete": calls["rec"] == 3})
         return "Narration."
 
