@@ -57,6 +57,7 @@ from campaign import (
     Campaign,
     list_library,
     read_library_entry,
+    read_seed_from_campaign,
     save_library_entry,
     sync_premise,
 )
@@ -1442,14 +1443,23 @@ def api_campaigns_manage():
         if name == LIBRARY_NAME:
             return jsonify({"error": "reserved name"}), 400
         starts = {}
-        for kind, field in (("character", "character"), ("lore", "lore")):
-            if body.get(field):
-                try:
-                    starts[field] = read_library_entry(CAMPAIGNS_DIR, kind, str(body[field]))
-                except ValueError as e:
-                    return jsonify({"error": str(e)}), 400
-                except FileNotFoundError:
-                    return jsonify({"error": f"no {field} named {body[field]} in the library"}), 404
+        source = body.get("from")
+        if source:
+            if body.get("character") or body.get("lore"):
+                return jsonify({"error": "choose a source campaign or library entries, not both"}), 400
+            try:
+                starts = read_seed_from_campaign(CAMPAIGNS_DIR, str(source))
+            except FileNotFoundError:
+                return jsonify({"error": f"no campaign named {source}"}), 404
+        else:
+            for kind, field in (("character", "character"), ("lore", "lore")):
+                if body.get(field):
+                    try:
+                        starts[field] = read_library_entry(CAMPAIGNS_DIR, kind, str(body[field]))
+                    except ValueError as e:
+                        return jsonify({"error": str(e)}), 400
+                    except FileNotFoundError:
+                        return jsonify({"error": f"no {field} named {body[field]} in the library"}), 404
         target.mkdir(parents=True, exist_ok=True)
         try:
             (target / "history.jsonl").open("x", encoding="utf-8").close()

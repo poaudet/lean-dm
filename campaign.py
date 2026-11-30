@@ -106,3 +106,36 @@ def save_library_entry(campaigns_dir: str | PathLike[str], kind: str, name: str,
     folder.mkdir(parents=True, exist_ok=True)
     atomic_write(path, text.strip() + "\n")
     return slug
+
+
+SEED_SUMMARY_CHARS = 4000
+
+
+def recent_summary(text: str, limit: int = SEED_SUMMARY_CHARS) -> str:
+    """The most recent part of a summary, cut at a paragraph break so it starts cleanly."""
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    tail = text[-limit:]
+    cut = tail.find("\n\n")
+    return (tail[cut + 2:] if cut != -1 else tail).strip()
+
+
+def read_seed_from_campaign(campaigns_dir: str | PathLike[str], name: str) -> dict[str, str]:
+    """What a new campaign may inherit from an existing one: its character, its lore and a
+    short recent summary. Never its history, analyst briefs, notes, ledger, arc or steering.
+    """
+    clean = re.sub(r"[^\w.\-]", "_", name).strip()
+    root = pathlib.Path(campaigns_dir) / clean
+    if clean in ("", ".", "..", LIBRARY_NAME) or not (root / "history.jsonl").is_file():
+        raise FileNotFoundError(name)
+    character = _read_part(root / "character.md")
+    lore = _read_part(root / "lore.md")
+    if not character and not lore:
+        lore = _read_part(root / "premise.md")        # a legacy campaign that has not been loaded yet
+    seed = {
+        "character": character,
+        "lore": lore,
+        "summary": recent_summary(_read_part(root / "summary.md")),
+    }
+    return {key: value for key, value in seed.items() if value}
