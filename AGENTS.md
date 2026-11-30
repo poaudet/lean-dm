@@ -1,121 +1,72 @@
-# Lean-DM: Remaining Work
+# lean-dm: Agent Guide
 
-This file tracks follow-up work left after the steering/arc review fixes in this branch. The former code findings (record validation, clarification behavior, pressure scheduling, analyst prompt limits, planner constraints, flag combinations, arc debug visibility/export policy, active-hook contract, and OOC prompt examples) have been addressed with regression coverage. See `decisions.md` for the associated product decisions.
-
-## Release verification still outstanding
-
-### 1. Arc visibility and debug access (resolved by D-33, amended by D-37)
-
-The product decision is that arc data is not sensitive, but it is gated behind debug mode (global setting `arc_debug`, default off, D-37). With debug mode on, the collapsed Arc debug panel and the `/api/state` payload expose the arc. Do not add sanitization or owner-only access controls to hide arc data, and do not add a play-screen toggle that turns debug mode on. Steering remains a separate compact summary for prompt/UI clarity, not a secrecy boundary.
-
-**Acceptance:** `arc_debug` is `null` unless both `arc_enabled` and the `arc_debug` setting are on; then it exposes the full active arc and the UI renders it in a collapsed spoiler-labelled panel.
-
-### 2. Execute the documented manual playtest
-
-The documented playtest has not yet been run.
-
-**Relevant guide:** `docs/playtest.md`.
-
-**Remaining work:** Execute the full playtest, including the scripted off-arc/replan scenario. Pay particular attention to clarification turns, pressure deadlines, Arc debug visibility, undo, and retry behavior.
-
-**Acceptance:** Record the date, environment, scenarios completed, and any defects or deviations. All required scenarios pass or have tracked follow-up issues.
-
-### 3. Establish a coverage baseline
-
-No line or branch coverage percentage is currently available; `coverage`/`pytest-cov` was not installed or configured in the reviewed environment.
-
-**Remaining work:** Decide whether coverage tooling should be added. Do not add or change dependencies without approval. If approved and configured, establish a baseline and identify untested branches in steering, arc recording/scheduling, and analyst brief/prompt handling.
-
-**Acceptance:** Document the coverage command and baseline, or record an explicit decision not to add coverage tooling.
-
-### 4. Expand strict typing verification
-
-Strict mypy was run only for `campaign.py`, `storage.py`, and `style_guard.py`.
-
-**Remaining work:** Agree on the intended typing scope, then run strict mypy across the remaining application modules. Fix newly exposed issues without broad unrelated cleanup.
-
-**Acceptance:** Record the exact command and exit status for the agreed module set, and track any intentionally excluded modules with reasons.
-
-### 5. Perform a live service/deployment smoke check
-
-The Docker image build passed locally/through prior CI, but no live container/service healthcheck was performed.
-
-**Remaining work:** Start the built image in a representative target environment and verify startup, configured health endpoint, static UI delivery, and one basic state/API request. Do not expose credentials or production data in logs or reports.
-
-**Acceptance:** Record image identifier, environment, healthcheck result, and smoke-test result. Any deployment-only failures are tracked separately from local test results.
-
-### 6. Obtain CI results for the implementation branch
-
-Draft PR creation was previously rejected by the GitHub integration with HTTP 403 (`Resource not accessible by integration`), so no CI run was available for the implementation commit.
-
-**Remaining work:** Open a draft PR from the implementation branch against `handoff/steering-requirements-wp1` when repository permissions allow, then inspect all check runs and status contexts. Treat queued/in-progress checks as pending, not passing.
-
-**Acceptance:** Record the PR URL and quote the final CI check conclusions. Resolve any failing checks before marking the PR ready.
+This file is for coding agents and maintainers working in this repository. It describes how to work here, what is settled, and what is still open. The user-facing description lives in README.md; product and contract decisions live in decisions.md (D-01 to D-40).
 
 ## Working rules
 
-**Relevant code:** `analyst.py`, `_cap_blocks()` and prompt assembly (around lines 577–604).
+- Work on a branch from main. Never commit to main directly; merge through a pull request.
+- Keep changes focused. No drive-by formatting, import reordering, or dependency changes without approval.
+- Before a commit: run the commands below, check `git status`, and stage files by explicit path.
+- A product or contract choice goes into decisions.md as a new D-entry (next number: D-41).
+- Pull request description: what changed and why, files touched, follow-ups, and what CI must confirm.
 
-The current cap applies to selected context blocks, but the final prompt also adds recent play, act goal, steering, hooks, allowed moves, style guard, and the player action. The assembled prompt can exceed `analyst_prompt_cap`.
+## Commands
 
-**Remaining work:** Apply the configured cap to the complete assembled prompt. Trim lower-priority/older context first while preserving the current player action and required structural instructions. Keep truncation deterministic.
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest tests/
+ruff check dm.py analyst.py arc.py campaign.py config.py ledger.py narrator_context.py steering.py storage.py style_guard.py
+mypy --strict campaign.py storage.py style_guard.py
+```
 
-**Acceptance:** Test a deliberately oversized combination of recent play, hooks, moves, and player input. Assert the final assembled prompt stays within the configured cap and preserves the current action and required instructions.
+CI (.github/workflows/ci.yml) runs the tests, ruff, strict mypy on the three shared modules, and a Docker build. Release (release.yml) runs on tags `v*`: it tests and pushes the image to GHCR. The latest tag is v0.5.1.
 
-### 7. Give the planner explicit numeric constraints
+Browser tests (`tests/test_web_browser.py` and the `.js` files in tests/) are skipped unless Chrome is installed.
 
-**Relevant code:** `arc.py`, `PLANNER_SYSTEM` and planner input assembly (around lines 453–467).
+## Architecture
 
-The planner is told to respect supplied limits, but the prompt does not clearly supply the numeric constraints enforced by validation, including the 30-minute step gap, 14,400-minute maximum, and difficulty stretch cap. The pressure-step schema also needs explicit integer/non-negative requirements.
+- `dm.py`: Flask app, CLI, turn engine (`run_turn`, undo, retry), model calls, all `/api` routes, the visual director.
+- `config.py`: settings schema (`FIELDS`), global and campaign scopes, validation.
+- `campaign.py`: campaign paths and locks, premise composition, the character sheet, the library, the start-from-campaign seed, and the picture storage and prompt helpers. Typed for strict mypy.
+- `analyst.py`: optional director's brief, OOC notes routing, prompt caps.
+- `arc.py`: hidden arc planning, pacing, record pass. Debug-only exposure (D-33, D-37).
+- `steering.py`: player-facing objective and open question.
+- `ledger.py`: canon ledger operations and rendering.
+- `narrator_context.py`: assembles the narrator's context and the brief field meanings.
+- `storage.py`: atomic writes, JSONL append, model JSON parsing. Typed for strict mypy.
+- `style_guard.py`: deterministic repetition guard. Typed for strict mypy.
+- `web/`: static UI (`app.js` play screen and side panels, `config.html` settings, `now.js` Now panel). No build step.
+- `styles/`: writing style presets. `docs/playtest.md`: manual playtest procedure.
 
-**Remaining work:** Put the actual configured constants and field constraints into planner instructions/inputs, using shared constants rather than duplicating magic numbers. Cover initial planning, replanning, and next-act planning consistently.
+## Campaign files
 
-**Acceptance:** Fake-chat prompt tests assert the effective numeric limits and schema constraints are present in each planner prompt. Validation remains authoritative if model output violates them.
+Each campaign folder under `campaigns/<name>/` holds: `history.jsonl` (the transcript, shown to the player and never sent to a new campaign), `character.md` and `lore.md` (fixed canon), `premise.md` (derived from the two, read by the narrator), `sheet.json` (labelled fields, with a pinned flag), `summary.md`, `ledger.json`, `briefs.jsonl`, `notes.jsonl`, `arc.json` and related arc files, `steering.json`, and `scenes/<index>/` (`scene.json` and `image.png`). The shared library lives in `campaigns/_library/` and is not a campaign.
 
-### 8. Define behavior when the analyst is disabled but the arc is enabled
+## Settled product rules
 
-**Relevant code:** `dm.py`, `get_allowed_moves()` call path (around lines 837–856); configuration and UI settings.
+These are decided. Do not change them without a new decision entry.
 
-Arc and analyst flags are independently configurable, but due arc moves are currently fetched only inside the analyst-enabled branch. With `arc_enabled=true` and `analyst_enabled=false`, scheduled beat/pressure moves may not be injected.
+1. Only the character, the lore, and pinned sheet fields reach the model as fixed canon. Unpinned sheet fields are shown to the player and never reach the model (D-39).
+2. Starting from another campaign carries over its character, lore, pinned sheet fields, and a short recent summary. It never carries over history, analyst briefs, notes, ledger, arc, or steering (D-38, D-39).
+3. The visual director sees the premise (with pinned traits and appearance), the writing style, and the last three exchanges the player read, ending at the reply being illustrated. It never sees the brief, the ledger, notes, arc, steering, or unpinned sheet fields. Its picture prompt is read-only, and questions about a picture cannot change it (D-40).
+4. Pictures are made only on request, off by default, and removed with the replies they belong to.
+5. Arc data is hidden behind the arc debug setting (D-33, D-37). Do not add access controls or play-screen toggles for it.
+6. Undo and retry roll back everything a turn wrote, including snapshots and pictures. The prompt prefix stays append-only, and a failed model call falls back without blocking play.
 
-**Remaining work:** Choose and implement one explicit contract: either enforce the dependency in configuration/UI/docs, or build a code-generated brief that still injects mandatory arc moves when the analyst is disabled. Keep the two flags' documented semantics aligned with runtime behavior.
+## Open work
 
-**Acceptance:** Test all four combinations of arc/analyst enabled and disabled, especially arc on + analyst off with due moves.
+These items were open at the last review. Re-check before relying on them.
 
-### 9. Arc export policy (resolved by D-33, amended by D-37)
+1. Execute the manual playtest in docs/playtest.md, including the scripted off-arc replan scenario. No record of a completed run is in the repository.
+2. Decide whether to add coverage tooling. pytest-cov is not in requirements-dev.txt, so there is no coverage baseline.
+3. Widen strict mypy beyond campaign.py, storage.py and style_guard.py. Record the agreed module set and any exclusions with reasons.
+4. Run a live smoke check of the Docker image (startup, /healthz, static UI, one state request). No record of one is in the repository.
+5. Verify the picture call against a real image-capable model. The OpenRouter image output format is implemented but not checked against a live key; the tests use fakes.
 
-`/api/export/campaign.zip` intentionally omits arc internals by default and includes them with `?include_arc=1` only when debug mode (`arc_debug`) is on. Arc data is not sensitive, so no additional owner-only authorization is required; the app's existing global authentication configuration remains in force.
+## Known gaps (not yet tracked as issues)
 
-**Acceptance:** Keep regression coverage for both export modes, including `include_arc=1` being ignored without debug mode, and document the opt-in flag in the README.
-
-## Low priority / contract clarification
-
-### 10. Populate the optional active hook (resolved)
-
-The record output schema now requests `active_hook` as an optional current player-perceivable lead, bounded to 200 characters. `clamp_steering()` persists it when supplied and clears it on explicit null/empty.
-
-**Acceptance:** Record prompt and steering clamp tests cover the field.
-
-### 11. OOC prompt examples (resolved)
-
-`OOC_SYSTEM` now includes one concise good/bad example and follows the shared prompt section contract.
-
-**Acceptance:** Prompt-structure test checks the `EXAMPLES` section.
-
-## Repository health and verification still outstanding
-
-These are validation gaps, not claims that the implementation is broken:
-
-- Browser tests are skipped because Chrome/Chromium is not installed in the reviewed environment. Run them in an environment with a supported browser before release.
-- No line or branch coverage percentage is currently available: `coverage`/`pytest-cov` is not installed or configured. Decide whether to add coverage tooling, then establish a baseline and focus on the steering/arc/analyst paths above.
-- The documented manual playtest has not been run. Execute `docs/playtest.md`, including the scripted off-arc/replan scenario, and record the result.
-- Strict mypy was run only for `campaign.py`, `storage.py`, and `style_guard.py`; broader typing coverage remains unverified.
-- CI's Docker image build passed, but no live container/service healthcheck was performed. Run a deployment-level smoke/healthcheck in the target environment.
-
-## Working rules for remaining items
-
-- Keep changes focused; add regression tests for each behavior before or with its fix.
-- Preserve the explicit arc-debug/export contract, append-only prompt-prefix behavior, fallback-on-LLM-failure behavior, and full `/undo` and `/retry` rollback semantics.
-- Do not add dependencies or change dependency versions without approval.
-- Update `decisions.md` when a finding requires a product/contract choice, especially clarify semantics and arc visibility/export behavior.
-- Run the relevant tests, the full test suite, Ruff, and the applicable type checks. Report browser/manual/deployment checks separately when the environment cannot run them.
+- The brief's scene fields are not yet used by the visual director (needs an analyst schema change).
+- No browser test covers the character sheet editor, the picture panel, or the library and start-from-campaign controls.
+- No dedicated test for undoing the opening message when it un-pins the character, or for promoting an OOC note to canon.
+- Library entries cannot be deleted or renamed. Sheet fields cannot be reordered. Pictures cannot be regenerated.
+- The CLI cannot pick library entries or start from another campaign; those are web-only.
