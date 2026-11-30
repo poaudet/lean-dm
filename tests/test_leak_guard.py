@@ -14,7 +14,7 @@ def test_narrator_context_takes_no_steering():
     assert "steering" not in inspect.signature(narrator_context.assemble_context).parameters
 
 
-def test_player_state_never_carries_the_objective():
-    fields = steering.player_fields({"objective": "SECRET-OBJECTIVE", "open_question": "Who?"})
+def test_player_state_never_carries_plan_text():
+    fields = steering.player_fields({"objective": "SECRET-OBJECTIVE", "open_question": "SECRET-QUESTION"})
     assert "SECRET-OBJECTIVE" not in repr(fields)
-    assert fields["open_question"] == "Who?"
+    assert "SECRET-QUESTION" not in repr(fields)

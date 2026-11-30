@@ -170,7 +170,6 @@ def player_fields(state):
     """The player-facing subset exposed by game_state() and the Now panel."""
     state = state if isinstance(state, dict) else {}
     return {
-        "open_question": _text(state.get("open_question"), MAX_TEXT),
         "active_hook": _text(state.get("active_hook"), MAX_HOOK) or None,
         "turns_since_progress": _counter(state),
     }

@@ -189,7 +189,7 @@ def test_narrator_prompt_never_has_steering(monkeypatch, tmp_path):
     assert content.index("Key: lost") < content.index("DIRECTOR'S BRIEF")
 
 
-def test_game_state_hides_objective_and_keeps_open_question(monkeypatch, tmp_path):
+def test_game_state_hides_objective_and_open_question(monkeypatch, tmp_path):
     root = tmp_path / "campaigns" / dm.CAMPAIGN
     _init(root)
     _cfg(monkeypatch)
@@ -200,8 +200,9 @@ def test_game_state_hides_objective_and_keeps_open_question(monkeypatch, tmp_pat
 
     state = dm.game_state()
     assert "objective" not in state["steering"]
+    assert "open_question" not in state["steering"]
     assert "Find the witness" not in repr(state)
-    assert state["steering"]["open_question"] == "Alley or main road?"
+    assert "Alley or main road?" not in repr(state)
 
 
 def test_steering_absent_when_disabled(monkeypatch, tmp_path):
