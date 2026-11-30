@@ -9,6 +9,7 @@ import threading
 from os import PathLike
 from typing import Any, TypedDict
 
+from prompts import ASK_SYSTEM, SCENE_SYSTEM
 from storage import atomic_write
 
 
@@ -215,31 +216,7 @@ SCENE_IMAGE = "image.png"
 SCENE_KEYS = ("subject", "setting", "composition", "lighting", "mood", "style")
 FENCE = "\x60\x60\x60"
 
-SCENE_SYSTEM = (
-    "ROLE: You are the visual director of a text RPG. You turn one moment of the story into a picture brief.\n"
-    "INPUTS: PREMISE (fixed canon, including pinned traits and appearances), WRITING STYLE, and the EXCHANGES "
-    "the player has already read, oldest first.\n"
-    "TASK: Describe the scene of the LAST narrator reply as the text shows it. Output only JSON.\n"
-    "RULES:\n"
-    "1. Use only what the exchanges and the premise state. Never add a detail they do not state; name such gaps in not_shown.\n"
-    "2. Never reveal anything hidden: no plans, secrets, or future events.\n"
-    "3. For each character, give the appearance stated in the premise or the text. If none is stated, leave it empty.\n"
-    "4. Keep every field short.\n"
-    "OUTPUT: one JSON object with keys subject, setting, composition, lighting, mood, style (strings), "
-    "characters (array of objects with name and appearance), and not_shown (array of strings)."
-)
 
-ASK_SYSTEM = (
-    "ROLE: You answer questions about one picture of a scene in a text RPG.\n"
-    "INPUTS: the PREMISE, the WRITING STYLE, the EXCHANGES, the SCENE BRIEF, the PICTURE PROMPT, and EARLIER QUESTIONS.\n"
-    "TASK: Answer the player's question about what the picture shows and why.\n"
-    "RULES:\n"
-    "1. Answer only from the inputs. If the answer is not in them, say it is not shown or not specified.\n"
-    "2. Never invent details, and never reveal hidden plans or future events.\n"
-    "3. You cannot change the picture or its prompt. If the player asks for a change, say the picture follows "
-    "the story, and offer to explain what the story shows.\n"
-    "4. Answer in two or three sentences, as plain text (no JSON)."
-)
 
 
 def scene_dir(root: pathlib.Path, index: int) -> pathlib.Path:

@@ -10,6 +10,7 @@ import logging
 
 import steering
 from config import cfg
+from prompts import BEAT_PLANNER_SYSTEM, PLANNER_SYSTEM, RECORD_PROMPT, RECORD_SYSTEM
 from storage import append_jsonl, atomic_write, parse_json_response, replace_lines
 
 logger = logging.getLogger(__name__)
@@ -395,7 +396,7 @@ def apply_counter_slip(p, difficulty, current_minutes):
     orig = p.get("deadline_minutes", 0)
     cur = p.get("effective_deadline_minutes", orig)
     slip = calculate_deadline_slip(diff, current_minutes, cur)
-    cap = max(cur, int(orig * DEADLINE_MAX_STRETCH.get(diff, 1.5)))
+    cap = int(orig * DEADLINE_MAX_STRETCH.get(diff, 1.5)) if orig > 0 else cur
     p["effective_deadline_minutes"] = min(cur + slip, cap)
 
 
@@ -444,27 +445,6 @@ def apply_played_moves(arc, played_moves, turn):
 # Planning: Initial Arc & Act Planning Prompts
 # ---------------------------------------------------------------------------
 
-PLANNER_SYSTEM = (
-    "ROLE: You are the hidden story-arc planner for a text RPG.\n"
-    "INPUTS: PREMISE, STORY SO FAR, CANON LEDGER and recent play are authoritative story context. "
-    "For a replan or next act, use the supplied outcomes and existing beat ids.\n"
-    "TASK: Build or revise a three-act dramatic plan that can adapt to player choices.\n"
-    "OUTPUT: Return only a JSON object with version (integer), revision (integer), central_question (string), "
-    "act (integer), clock ({minutes: integer}), acts (array), and pressures (array). Each act has n, status, "
-    "goal, beats and outcomes. Each beat has id, text, hook and status. Each pressure has id, antagonist, goal, "
-    "status, steps, deadline_minutes and effective_deadline_minutes.\n"
-    "RULES:\n"
-    "1. The initial active Act 1 has 3-5 beats. Planned Acts 2 and 3 have goals and beats=[]; they are generated at transition.\n"
-    "2. Replans and next-act plans contain 3-5 beats. Every beat has a non-empty hook of at most 200 characters.\n"
-    "3. Beat ids must be unique across the entire arc, including superseded beats. Use act and revision in ids, e.g. a2r3b1. "
-    "Never reuse an id listed in EXISTING BEAT IDS.\n"
-    "4. Hook is a player-perceivable lead, never the antagonist's name or the solution. "
-    "The full beat text remains available in Arc debug, not as a narrated hook.\n"
-    "5. Use 1-2 pressures with ascending in-game minute timings. A deadline follows the final step and respects the supplied limits.\n"
-    "6. Preserve outcomes already resolved; plan forward rather than rewriting past events.\n"
-    "WHEN UNSURE: Prefer a simple, playable hook and preserve the established canon.\n"
-    "EXAMPLES: Good id: a2r3b1 with hook 'A courier leaves a marked parcel'. Bad hook: naming the hidden antagonist or revealing who sent it."
-)
 
 def _planner_constraints():
     """Shared numeric/schema constraints supplied to initial, replan and next-act planners."""
@@ -480,19 +460,6 @@ def _planner_constraints():
     )
 
 
-BEAT_PLANNER_SYSTEM = (
-    "ROLE: You are the hidden beat planner for a text RPG.\n"
-    "INPUTS: The user message supplies resolved outcomes, the act goal, central question and every existing beat id.\n"
-    "TASK: Plan 3-5 sequential beats for the requested act without rewriting resolved events.\n"
-    "OUTPUT: Return only a JSON array of objects with id (string), text (full beat detail), hook (string) and status "
-    "(pending).\n"
-    "RULES: Every id is unique across the whole arc, including superseded beats; include act and revision, e.g. "
-    "a2r3b1, and never reuse an id in the supplied list. Every hook is non-empty and at most 200 characters. "
-    "Hooks are player-perceivable leads: never name the antagonist or reveal the solution. Full beat text is "
-    "inspectable in Arc debug, but must never be copied into a hook.\n"
-    "WHEN UNSURE: Choose a modest, concrete lead and preserve established outcomes.\n"
-    "EXAMPLES: Good hook: 'A courier leaves a marked parcel'. Bad hook: naming the hidden antagonist or revealing who sent it."
-)
 
 
 
@@ -543,6 +510,10 @@ def normalize_arc(arc):
             if s.get("at_minutes") is None or _num(s.get("at_minutes"), None) is None:
                 continue
             s["at_minutes"] = _num(s["at_minutes"])
+            if not str(s.get("id", "")).strip():
+                s["id"] = f"{p.get('id', 'p')}.s{len(steps) + 1}"
+            if not s.get("status"):
+                s["status"] = "pending"
             steps.append(s)
         p["steps"] = steps
         for key in ("deadline_minutes", "effective_deadline_minutes"):
@@ -866,41 +837,7 @@ def plan_next_act_beats(arc, next_n, outcomes, chat_fn):
 # Record Pass: Background evaluation after turn
 # ---------------------------------------------------------------------------
 
-RECORD_SYSTEM = (
-    "You are the continuity recorder for a text RPG.\n"
-    "ROLE: Evaluate the committed exchange and update only supported state.\n"
-    "INPUTS: CURRENT ARC STATUS and CURRENT STEERING describe state before this exchange. LATEST EXCHANGE is the "
-    "only new evidence. The full arc is available in the debug state; objective and open_question are steering summaries.\n"
-    "TASK: Record only consequences supported by the exchange, without inventing events or changing canon.\n"
-    "OUTPUT: Return only the JSON object defined in the user message.\n"
-    "RULES: Use only supplied active-act beat and pressure ids. elapsed_minutes is an integer from 1 to 120. "
-    "objective and open_question are each at most 160 characters; active_hook is at most 200 characters. "
-    "matched_beats contains only active-act ids "
-    "addressed by this exchange. progress is true only for a completed beat, changed objective, or resolved open question.\n"
-    "WHEN UNSURE: Set booleans false, use empty arrays, and preserve the previous steering text.\n"
-    "EXAMPLES: Good: matched_beats lists a supplied id. Bad: inventing a beat id or putting arc names in objective."
-)
 
-RECORD_PROMPT = (
-    "OUTPUT SCHEMA (types and limits):\n"
-    "{\n"
-    '  "elapsed_minutes": integer 1-120,\n'
-    '  "beats_done": array of active-act beat id strings accomplished or resolved,\n'
-    '  "pressures": array of {"id": active pressure id, "effect": "advanced|delayed|countered|cancelled|none"},\n'
-    '  "act_complete": boolean,\n'
-    '  "central_question_resolved": boolean,\n'
-    '  "on_arc": boolean,\n'
-    '  "matched_beats": array of active-act beat ids addressed by this exchange,\n'
-    '  "objective": string, maximum 160 characters,\n'
-    '  "open_question": string, maximum 160 characters,\n'
-    '  "active_hook": optional current player-perceivable lead, string or null, maximum 200 characters,\n'
-    '  "progress": boolean\n'
-    "}\n"
-    "LIMITS: Do not include unknown ids. elapsed_minutes must be 1-120. objective/open_question must be concise, "
-    "player-facing text and no more than 160 characters each; active_hook is at most 200 characters. "
-    "progress is true only if a beat completed, the "
-    "objective changed, or the open question was resolved."
-)
 
 
 def _strict_bool(value, default=False):
@@ -1202,6 +1139,11 @@ def transition_act(root, act_n, chat_fn, msg_idx=None, history=None,
     if not active_act:
         return
 
+    open_beats = [b for b in _dicts(active_act.get("beats"))
+                  if b.get("status") in ("pending", "blocked")]
+    if open_beats and not forced:
+        logger.info("Act %d not resolved: %d beat(s) still open", act_n, len(open_beats))
+        return
     active_act["status"] = "resolved"
     records = load_records(root)
     start_msg = max(0, int(active_act.get("started_msg", 0)))
