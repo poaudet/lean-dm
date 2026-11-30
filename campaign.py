@@ -5,6 +5,8 @@ import pathlib
 import threading
 from os import PathLike
 
+from storage import atomic_write
+
 
 class Campaign:
     """Filesystem paths and locks for one active campaign."""
@@ -14,6 +16,8 @@ class Campaign:
         self.root = self.campaigns_dir / name
         self.history = self.root / "history.jsonl"
         self.undone = self.root / "undone.jsonl"
+        self.character = self.root / "character.md"
+        self.lore = self.root / "lore.md"
         self.premise = self.root / "premise.md"
         self.summary = self.root / "summary.md"
         self.ledger = self.root / "ledger.json"
@@ -25,3 +29,33 @@ class Campaign:
         self.maintenance_lock = threading.Lock()
         self.state_lock = threading.Lock()
         self.job_lock = threading.Lock()
+
+
+CHARACTER_HEADER = "CHARACTER (the player's protagonist; fixed canon):"
+LORE_HEADER = "LORE (the world the story happens in; fixed canon):"
+
+
+def compose_premise(character: str, lore: str) -> str:
+    """Join the character and the lore into the premise the narrator reads.
+
+    With only one part filled in, that part is returned unchanged, so a
+    campaign with a legacy premise keeps its exact text.
+    """
+    character = character.strip()
+    lore = lore.strip()
+    if character and lore:
+        return f"{CHARACTER_HEADER}\n{character}\n\n{LORE_HEADER}\n{lore}"
+    return character or lore
+
+
+def _read_part(path: pathlib.Path) -> str:
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def sync_premise(character: pathlib.Path, lore: pathlib.Path, premise: pathlib.Path) -> None:
+    """Regenerate premise.md from character.md and lore.md. premise.md is derived."""
+    text = compose_premise(_read_part(character), _read_part(lore))
+    if text:
+        atomic_write(premise, text)
+    elif premise.exists():
+        premise.unlink()

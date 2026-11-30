@@ -79,7 +79,7 @@ function renderLog(s) {
   const log = $('log');
   log.innerHTML = '';
   if (!s.history || !s.history.length) {
-    addMsg('dm', 'New campaign — open with your character concept and the scene you want. This first message is pinned as the premise.');
+    addMsg('dm', 'New campaign — open with your character concept and the scene you want. This first message is pinned as your character; add the world lore in the Premise panel.');
     return;
   }
   const folded = s.folded || 0;
@@ -134,9 +134,12 @@ function initSide() {
   const f = $('side-content');
   f.innerHTML = `
     <div data-panel="prem" hidden>
-      <h3>Premise</h3>
-      <textarea id="prem-text" rows="10" style="width:100%"></textarea>
-      <button data-action="save-premise">Save Premise</button>
+      <h3>Character</h3>
+      <textarea id="prem-char" rows="6" style="width:100%" placeholder="Who the player is: name, background, goals, what they carry..."></textarea>
+      <button data-action="save-character">Save Character</button>
+      <h3 style="margin-top:16px">Lore</h3>
+      <textarea id="prem-lore" rows="10" style="width:100%" placeholder="The world: setting, factions, history, the rules of the place..."></textarea>
+      <button data-action="save-lore">Save Lore</button>
       <h3 style="margin-top:16px">Style Notes</h3>
       <textarea id="style-notes-text" rows="4" style="width:100%" placeholder="Custom writing style instructions..."></textarea>
       <button class="ghost" data-action="save-style">Save Style Notes</button>
@@ -170,7 +173,7 @@ function initSide() {
 
 function renderSide() {
   if (!state) return;
-  for (const [id, value] of [['prem-text', state.premise || ''], ['style-notes-text', state.style_notes || '']]) {
+  for (const [id, value] of [['prem-char', state.character || ''], ['prem-lore', state.lore || ''], ['style-notes-text', state.style_notes || '']]) {
     const el = $(id);
     if (!sideDirty.has(id) && document.activeElement !== el) {
       el.value = value;
@@ -279,27 +282,30 @@ function updateSideDirty(id) {
   else sideDirty.delete(id);
 }
 
-function savePremise() {
-  if (sideSaving.has('prem-text')) return;
-  const text = $('prem-text').value;
-  sideSaving.add('prem-text');
-  updateSideDirty('prem-text');
-  fetch('/api/premise', {
+function saveCanonPart(id, endpoint, label) {
+  if (sideSaving.has(id)) return;
+  const text = $(id).value;
+  sideSaving.add(id);
+  updateSideDirty(id);
+  fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text })
   }).then(r => r.json()).then(d => {
     if (d.ok) {
-      sideSaved['prem-text'] = text;
-      toast('Premise saved', 'success');
+      sideSaved[id] = text;
+      toast(label + ' saved', 'success');
       return refresh(false);
     }
     else toast(d.error || 'Failed to save', 'err');
-  }).catch(() => toast('Failed to save premise', 'err')).finally(() => {
-    sideSaving.delete('prem-text');
-    updateSideDirty('prem-text');
+  }).catch(() => toast('Failed to save ' + label.toLowerCase(), 'err')).finally(() => {
+    sideSaving.delete(id);
+    updateSideDirty(id);
   });
 }
+
+function saveCharacter() { saveCanonPart('prem-char', '/api/character', 'Character'); }
+function saveLore() { saveCanonPart('prem-lore', '/api/lore', 'Lore'); }
 
 function saveStyleNotes() {
   if (sideSaving.has('style-notes-text')) return;
@@ -592,7 +598,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const actions = {
       undo, retry, send, stop: stopTurn,
       'retry-shorter': retryShorter,
-      'save-premise': savePremise, 'save-style': saveStyleNotes,
+      'save-character': saveCharacter, 'save-lore': saveLore, 'save-style': saveStyleNotes,
       rebuild: () => act('/api/rebuild'), audit: () => act('/api/audit'),
       'insert-ooc': insertOOC, 'make-canon': () => makeCanon(button.dataset.id),
       'pin-ledger': () => pinLedger(button.dataset.id, button.dataset.pinned === 'true'),
@@ -602,7 +608,7 @@ window.addEventListener('DOMContentLoaded', () => {
   });
   document.addEventListener('input', e => {
     if (e.target.id === 'ledger-search' && state) renderLedgerTab();
-    if (e.target.id === 'prem-text' || e.target.id === 'style-notes-text') {
+    if (e.target.id === 'prem-char' || e.target.id === 'prem-lore' || e.target.id === 'style-notes-text') {
       updateSideDirty(e.target.id);
     }
   });
@@ -611,7 +617,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (e.target.dataset.control) updateQuickControl(e.target.dataset.control, e.target.value);
   });
   $('side-content').addEventListener('focusout', e => {
-    if ((e.target.id === 'prem-text' || e.target.id === 'style-notes-text') && !sideDirty.has(e.target.id)) {
+    if ((e.target.id === 'prem-char' || e.target.id === 'prem-lore' || e.target.id === 'style-notes-text') && !sideDirty.has(e.target.id)) {
       renderSide();
     } else if (e.target.closest('#ledger-items, #notes-items, #summary-content, #audit-content')) {
       queueMicrotask(() => renderSide());

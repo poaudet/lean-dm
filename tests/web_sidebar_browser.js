@@ -21,9 +21,9 @@ window.fetch = (url, opts = {}) => {
     webState.ledger[0].state = 'canon fact';
     return json({ok: true});
   }
-  if (url === '/api/premise') return new Promise(resolve => {
+  if (url === '/api/character') return new Promise(resolve => {
     finishSave = () => {
-      webState.premise = JSON.parse(opts.body).text;
+      webState.character = JSON.parse(opts.body).text;
       resolve({json: async () => ({ok: true})});
     };
   });
@@ -76,22 +76,22 @@ window.addEventListener('load', async () => {
     check(lastConfig.difficulty === 'hard', 'delegated quick control updates configuration');
 
     document.getElementById('t-prem').click();
-    const premise = document.getElementById('prem-text');
+    const premise = document.getElementById('prem-char');
     const style = document.getElementById('style-notes-text');
     premise.focus();
     edit(premise, 'draft');
     edit(style, 'style draft');
-    webState.premise = 'remote';
+    webState.character = 'remote';
     await refresh(false);
     check(premise.value === 'draft' && style.value === 'style draft', 'both dirty edits survive refresh');
-    document.querySelector('[data-action=save-premise]').click();
+    document.querySelector('[data-action=save-character]').click();
     edit(premise, 'newer draft');
     finishSave();
     await tick();
     check(premise.value === 'newer draft' && style.value === 'style draft', 'in-flight and other edits survive save');
     document.getElementById('t-led').click();
     check(!document.querySelector('[data-panel=prem]').hidden, 'dirty edits block tab change');
-    document.querySelector('[data-action=save-premise]').click();
+    document.querySelector('[data-action=save-character]').click();
     finishSave();
     await tick();
     document.querySelector('[data-action=save-style]').click();
@@ -126,7 +126,7 @@ window.addEventListener('load', async () => {
     holdNotes = false;
     document.getElementById('t-prem').click();
     premise.focus();
-    webState.premise = 'remote updated';
+    webState.character = 'remote updated';
     await refresh(false);
     check(premise.value === 'newer draft', 'focused clean field remains untouched');
     premise.blur();
