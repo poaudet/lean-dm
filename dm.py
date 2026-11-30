@@ -84,6 +84,7 @@ from ledger import apply_ledger_ops, render_ledger
 from ledger import slug as slug
 from narrator_context import assemble_context, render_notes, shorter_words, word_target
 from narrator_context import merge_same_role as merge_same_role
+from prompts import LEDGER_PROMPT
 from storage import append_jsonl, atomic_write, clean_reply, parse_json_response
 from style_guard import compute_style_guard
 
@@ -445,27 +446,6 @@ def parse_json_obj(raw):
         raise ValueError("model response did not contain a JSON object")
     return value
 
-LEDGER_PROMPT = (
-    "ROLE: You are the canon ledger scribe for a text RPG.\n"
-    "INPUTS: The existing ledger is the current canon; new play may update it only when the story establishes a change.\n"
-    "TASK: Extract durable facts and update one canonical entry per entity or thing.\n"
-    'OUTPUT: Return only JSON: {"upsert": [entry], "close": [id], "delete": [id], '
-    '"merge": [{"from": "id", "into": "id"}]}. Each entry has id (stable lowercase slug), kind '
-    "(player|person|place|item|promise|clock|rule|thread), name, state (one line of current truth), aliases "
-    "(string array), src (player|dm|note), and msg (last changed message index).\n"
-    "RULES:\n"
-    "1. Reuse the existing id for an existing entity; never create a duplicate. If play uses another name, add it to "
-    "aliases, with at most six aliases per entry.\n"
-    "2. Report duplicates already present with merge [{from, into}]. Never alter pinned entries.\n"
-    "3. Keep durable canon: identities, locations, state, counts, deadlines, ownership, promises, debts, injuries and "
-    "player-declared decisions. Skip momentary action and atmosphere.\n"
-    "4. Preserve established values when the DM contradicts them without an in-story change; note the contradiction "
-    "in state with its message index. OOC corrections from 'note to dm', 'ooc' or parentheses use src=note.\n"
-    "5. close means resolved/dead/finished/obsolete but retained as history. delete only an erroneous entry.\n"
-    "WHEN UNSURE: Preserve the existing entry and do not invent a fact or duplicate.\n"
-    "EXAMPLES: Good: add 'the smith' as an alias of the existing person id. Bad: create a second person entry for "
-    "the same character or merge a pinned entry."
-)
 
 def ledger_pass(upto=None):
     """Advance the ledger over history[ledgered:upto]. Caller holds MAINT_LOCK."""
