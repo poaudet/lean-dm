@@ -170,7 +170,7 @@ def test_ask_turn_leaves_open_question_untouched(monkeypatch, tmp_path):
     assert state["objective"] == "Find the witness"
 
 
-def test_narrator_prompt_has_steering_after_ledger_before_brief(monkeypatch, tmp_path):
+def test_narrator_prompt_never_has_steering(monkeypatch, tmp_path):
     root = tmp_path / "campaigns" / dm.CAMPAIGN
     _init(root)
     dm.LEDGER.write_text(json.dumps([
@@ -184,12 +184,12 @@ def test_narrator_prompt_has_steering_after_ledger_before_brief(monkeypatch, tmp
 
     content = dm.build_context([{"role": "user", "content": "Go."}],
                                {"intent": "act"})[-1]["content"]
-    assert content.index("Key: lost") < content.index("CURRENT STEERING")
-    assert content.index("CURRENT STEERING") < content.index("DIRECTOR'S BRIEF")
-    assert "Objective: Find the witness" in content
+    assert "CURRENT STEERING" not in content
+    assert "Find the witness" not in content
+    assert content.index("Key: lost") < content.index("DIRECTOR'S BRIEF")
 
 
-def test_game_state_exposes_player_facing_steering(monkeypatch, tmp_path):
+def test_game_state_hides_objective_and_keeps_open_question(monkeypatch, tmp_path):
     root = tmp_path / "campaigns" / dm.CAMPAIGN
     _init(root)
     _cfg(monkeypatch)
@@ -199,7 +199,8 @@ def test_game_state_exposes_player_facing_steering(monkeypatch, tmp_path):
     })
 
     state = dm.game_state()
-    assert state["steering"]["objective"] == "Find the witness"
+    assert "objective" not in state["steering"]
+    assert "Find the witness" not in repr(state)
     assert state["steering"]["open_question"] == "Alley or main road?"
 
 

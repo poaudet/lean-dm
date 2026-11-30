@@ -100,7 +100,7 @@ def render_notes(notes, limit=None):
     return "\n".join(lines)
 
 
-def assemble_context(history, brief=None, *, folded_count, premise, summary, canon, steering="",
+def assemble_context(history, brief=None, *, folded_count, premise, summary, canon,
                      notes=""):
     """Assemble a prompt using a snapshot of campaign state."""
     parts = [cfg.system_prompt]
@@ -146,7 +146,7 @@ def assemble_context(history, brief=None, *, folded_count, premise, summary, can
     msgs = merge_same_role(tail)
     has_player_action = bool(msgs and msgs[-1]["role"] == "user")
     guard = compute_style_guard(history) if cfg.style_guard and has_player_action else []
-    has_extra_instructions = bool(guard or brief or steering or notes)
+    has_extra_instructions = bool(guard or brief or notes)
     if canon and has_player_action:   # volatile part goes LAST to keep the prefix cacheable
         msgs[-1] = {"role": "user", "content": msgs[-1]["content"] +
                     "\n\n---\nCANON LEDGER — authoritative current state. If it conflicts with your recollection "
@@ -154,10 +154,6 @@ def assemble_context(history, brief=None, *, folded_count, premise, summary, can
         suffix = ("\n--- end of ledger" if has_extra_instructions else
                   "\n\n--- end of ledger: now narrate the outcome of the player's action above.")
         msgs[-1]["content"] += suffix
-    if steering and has_player_action:   # A5: after the ledger, before the brief (I3)
-        msgs[-1] = {"role": "user", "content": msgs[-1]["content"] +
-                    "\n\n---\nCURRENT STEERING — where the story is pushing. Player-facing; "
-                    "never mention this block.\n" + steering}
     if notes and has_player_action:      # D3: OOC answers, also volatile (I3)
         msgs[-1] = {"role": "user", "content": msgs[-1]["content"] +
                     "\n\n---\nALREADY TOLD OUT OF CHARACTER — treat as true, never mention it:\n" + notes}

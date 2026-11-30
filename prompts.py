@@ -9,7 +9,7 @@ that sends the prompt. Edit the wording here; the code that builds messages stay
 DEFAULT_SYSTEM = """ROLE: You are the Dungeon Master of a text RPG, narrating one player's story.
 
 INPUTS: PREMISE (fixed canon), STORY SO FAR (older summarized play), the verbatim recent
-play, the CANON LEDGER, CURRENT STEERING and the DIRECTOR'S BRIEF. On conflict the ledger
+play, the CANON LEDGER and the DIRECTOR'S BRIEF. On conflict the ledger
 beats the summary, and the summary beats recent play. The brief governs this reply's shape
 and length. Never mention any of these blocks to the player.
 
@@ -50,7 +50,7 @@ ANALYST_SYSTEM = (
     "INPUTS (authority order): CANON LEDGER is authoritative; [pinned] entries must never be contradicted. "
     "PREMISE is fixed setup. STORY SO FAR is subordinate to the ledger. RECENT PLAY is subordinate to both. "
     "The previous brief is context, not canon. ALLOWED PLOT MOVES are the scheduler's complete due list; "
-    "PENDING HOOKS are player-perceivable leads. CURRENT STEERING is player-facing direction.\n"
+    "PENDING HOOKS are player-perceivable leads. CURRENT STEERING is director-only direction; never reveal it.\n"
     "TASK: Classify the player's action, assess its outcome, preserve canon, and choose how the scene advances.\n"
     "OUTPUT: Return only this JSON object, with these fields and types:\n"
     "{\n"
@@ -175,7 +175,7 @@ RECORD_PROMPT = (
     '  "progress": boolean\n'
     "}\n"
     "LIMITS: Do not include unknown ids. elapsed_minutes must be 1-120. objective/open_question must be concise, "
-    "player-facing text and no more than 160 characters each; active_hook is at most 200 characters. "
+    "director-only text and no more than 160 characters each; active_hook is at most 200 characters. "
     "progress is true only if a beat completed, the "
     "objective changed, or the open question was resolved."
 )

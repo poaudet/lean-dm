@@ -11,12 +11,11 @@
     const panel = document.getElementById('now-panel');
     if (!panel) return;
     const st = s && s.steering;
-    const hasSteering = !!(st && (st.objective || st.open_question));
+    const hasSteering = !!(st && st.open_question);
     const fields = document.getElementById('steering-fields');
     const debug = document.getElementById('arc-debug-panel');
     const arc = s && s.arc_debug;
     if (hasSteering) {
-      document.getElementById('now-objective').textContent = st.objective || '—';
       document.getElementById('now-question').textContent = st.open_question || '—';
     }
     fields.hidden = !hasSteering;

@@ -264,7 +264,6 @@ def build_context(history, brief=None):
         history, brief, folded_count=k, premise=read(PREMISE),
         summary=read(SUMMARY) if k else "",
         canon=render_ledger(load_ledger()) if cfg.ledger_enabled else "",
-        steering=steering.render_steering(steering.load_steering(ROOT)) if cfg.steering_enabled else "",
         # D3: the last K OOC answers, so the narrator knows what the player was told.
         notes=render_notes(analyst.load_notes(ROOT)) if cfg.notes_routing else "",
     )
