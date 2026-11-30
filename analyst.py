@@ -575,7 +575,7 @@ def run_analyst(root, history, player_action, allowed_moves, style_guard_list, c
         ("PREVIOUS BRIEF (context only):", prev_json),
         ("RECENT PLAY (subordinate to ledger and summary):", play_str),
         ("CURRENT ACT GOAL:", act_goal),
-        ("CURRENT STEERING (player-facing):", steering_text),
+        ("CURRENT STEERING (internal; hidden from the player):", steering_text),
         ("PENDING HOOKS (player-perceivable):",
          json.dumps(hooks, ensure_ascii=False) if hooks else ""),
         ("ALLOWED PLOT MOVES (mandatory unless deferred):",
@@ -679,7 +679,7 @@ def handle_ooc_note(root, note_text, history, premise_text, summary_text, ledger
         f"PREMISE:\n{premise_text}\n\n"
         f"SUMMARY:\n{summary_text}\n\n"
         f"CANON LEDGER:\n{ledger_text}\n\n"
-        + (f"CURRENT STEERING (player-facing):\n{steering_text}\n\n" if steering_text else "")
+        + (f"PLAYER-PERCEIVABLE LIVE LEAD:\n{steering_text}\n\n" if steering_text else "")
         + f"RECENT PLAY:\n{play_str}\n\n"
         f"PLAYER'S OOC NOTE:\n{clean_q}\n"
     )

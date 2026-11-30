@@ -29,7 +29,6 @@ Everything before the last message is append-only, so provider prefix caching ca
 Dependencies: pip install flask requests
 """
 
-import base64
 import hmac
 import html
 import io
@@ -52,7 +51,9 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 
 import analyst
 import arc
+import model_client
 import steering
+import visual_director
 from campaign import (
     LIBRARY_NAME,
     SHEET_FILE,
@@ -357,66 +358,22 @@ def scribe_extra():
 def scribe_model():
     return cfg.scribe_model or cfg.model
 
+def _model_client():
+    return model_client.ModelClient(
+        config=cfg, api_error=ApiError, raw_post=_raw_post, with_retries=_with_retries,
+        with_fallback=_with_fallback, note_usage=note_usage, narrator_extra=narrator_extra,
+        retry_codes=RETRY_CODES,
+    )
+
 def chat_complete(messages, model=None, *, track=True, retries=None, fallback=True,
                   timeout=None, **extra):
-    """FIX4: `timeout` is a named parameter, not part of **extra.
-
-    Anything in **extra is splatted into the request payload, so a timeout passed
-    that way would be sent to the provider as an unknown field.
-    """
-    def call(m):
-        def go():
-            r = _raw_post({"model": m, "messages": messages, "stream": False, **extra},
-                          timeout=timeout)
-            try:
-                data = r.json()
-            except ValueError:
-                raise ApiError("non-JSON response", retry=True)
-            if data.get("error"):
-                err = data["error"]
-                code = err.get("code") if isinstance(err, dict) else None
-                raise ApiError(f"API error: {str(err)[:300]}", retry=code in RETRY_CODES)
-            if track:
-                note_usage(data.get("usage"))
-            msg = ((data.get("choices") or [{}])[0].get("message")) or {}
-            content = msg.get("content")
-            if not isinstance(content, str) or not content.strip():
-                raise ApiError("model returned an empty reply", retry=True)
-            return content
-        return _with_retries(go, retries)
-    return _with_fallback(call, model or cfg.model, fallback)
+    return _model_client().chat_complete(
+        messages, model=model, track=track, retries=retries, fallback=fallback,
+        timeout=timeout, **extra,
+    )
 
 def chat_stream(messages):
-    """Stream the narrator's reply to the terminal; returns the full text."""
-    def open_(m):
-        payload = {"model": m, "messages": messages, "stream": True,
-                   "stream_options": {"include_usage": True}, **narrator_extra()}
-        return _with_retries(lambda: _raw_post(payload, stream=True))
-    r = _with_fallback(open_, cfg.model)
-    text = ""
-    try:
-        for line in r.iter_lines():
-            if not line or not line.startswith(b"data: "):
-                continue
-            payload = line[6:].strip()
-            if payload == b"[DONE]":
-                break
-            try:
-                chunk = json.loads(payload)
-            except json.JSONDecodeError:
-                continue
-            if chunk.get("error"):
-                raise RuntimeError(f"API error mid-stream: {str(chunk['error'])[:300]}")
-            note_usage(chunk.get("usage"))
-            choices = chunk.get("choices") or []
-            piece = ((choices[0].get("delta") or {}).get("content") or "") if choices else ""
-            text += piece
-            print(piece, end="", flush=True)
-    finally:
-        r.close()
-    if not text.strip():
-        raise RuntimeError("model returned an empty reply")
-    return text
+    return _model_client().chat_stream(messages)
 
 
 # ---------------- maintenance: ledger, fold, audit ----------------
@@ -840,7 +797,7 @@ def run_turn(text="", stream=False, lock_acquired=False, retry=False, rerun_anal
                 entry = analyst.handle_ooc_note(
                     ROOT, text, history, read(PREMISE), read(SUMMARY),
                     render_ledger(load_ledger()), chat_complete,
-                    steering_text=steering.render_steering(steering.load_steering(ROOT)) if cfg.steering_enabled else "",
+                    steering_text=steering.render_player_steering(steering.load_steering(ROOT)) if cfg.steering_enabled else "",
                 )
                 yield {"chunk": entry["a"], "ooc": True}
                 yield {"done": True, "dm": entry["a"], "ooc": True}
@@ -1363,79 +1320,31 @@ def api_premise():
 
 SCENE_LOCK = threading.Lock()
 
+def _visual_director():
+    return visual_director.VisualDirector(
+        config=cfg, root=ROOT, premise=PREMISE, read_file=read, load_history=load_history,
+        chat_complete=chat_complete, raw_post=_raw_post, with_retries=_with_retries,
+        api_error=ApiError, read_style_preset=read_style_preset, recent_exchanges=recent_exchanges,
+        scene_packet=scene_packet, scene_messages=scene_messages, parse_scene=parse_scene,
+        strip_code_fence=strip_code_fence, build_image_prompt=build_image_prompt,
+        write_scene=write_scene, read_scene=read_scene, scene_image_path=scene_image_path,
+        ask_messages=ask_messages, image_generator=generate_image,
+    )
+
 def visual_model():
-    return cfg.visual_model or cfg.model
+    return _visual_director().visual_model()
 
 def scene_style_text():
-    parts = []
-    if cfg.style_enabled and cfg.style_preset and cfg.style_preset != "none":
-        preset_text = read_style_preset(cfg.style_preset)
-        if preset_text:
-            parts.append(preset_text)
-    if cfg.style_enabled and cfg.style_notes.strip():
-        parts.append(cfg.style_notes.strip())
-    return "\n".join(parts)
+    return _visual_director().scene_style_text()
 
 def generate_image(prompt):
-    """Ask the image model for one picture; returns the image bytes."""
-    if not cfg.image_model:
-        raise ApiError("no image model is set in Settings")
-    payload = {"model": cfg.image_model, "messages": [{"role": "user", "content": prompt}],
-               "modalities": ["image", "text"], "stream": False}
-    def go():
-        r = _raw_post(payload, timeout=180)
-        try:
-            data = r.json()
-        except ValueError:
-            raise ApiError("non-JSON image response", retry=True)
-        if not isinstance(data, dict):
-            raise ApiError("unexpected image response")
-        if data.get("error"):
-            raise ApiError(f"image API error: {str(data['error'])[:300]}")
-        msg = ((data.get("choices") or [{}])[0].get("message")) or {}
-        images = msg.get("images") or []
-        url = ""
-        if images and isinstance(images[0], dict):
-            url = str(((images[0].get("image_url") or {}).get("url")) or "")
-        if not url.startswith("data:image/") or ";base64," not in url:
-            raise ApiError("the image model returned no picture")
-        try:
-            return base64.b64decode(url.split(";base64,", 1)[1])
-        except ValueError:
-            raise ApiError("the picture data was not valid base64")
-    return _with_retries(go)
+    return _visual_director().generate_image(prompt)
 
 def make_scene(index):
-    """Describe the scene of one narrator reply, then make its picture.
-
-    A description left by an earlier failed try is reused, so the same prompt is retried.
-    """
-    existing = read_scene(ROOT, index)
-    if existing and existing.get("prompt") and existing.get("packet"):
-        packet, scene, prompt = existing["packet"], existing["scene"], existing["prompt"]
-    else:
-        history = load_history()
-        if index < 0 or index >= len(history) or history[index]["role"] != "assistant":
-            raise LookupError("no narrator reply at that index")
-        packet = scene_packet(read(PREMISE), scene_style_text(), recent_exchanges(history, index), index)
-        raw = chat_complete(scene_messages(packet), model=visual_model(), track=False)
-        scene = parse_scene(json.loads(strip_code_fence(raw)))
-        prompt = build_image_prompt(scene)
-        write_scene(ROOT, index, {"packet": packet, "scene": scene, "prompt": prompt, "qa": []})
-    scene_image_path(ROOT, index).write_bytes(generate_image(prompt))
-    return scene
+    return _visual_director().make_scene(index)
 
 def ask_scene(index, question):
-    """Answer a question about the picture. The prompt and the picture never change."""
-    record = read_scene(ROOT, index)
-    if record is None:
-        raise LookupError("no picture for that reply")
-    qa = record.get("qa") or []
-    messages = ask_messages(record["packet"], record["scene"], record["prompt"], qa, question)
-    answer = chat_complete(messages, model=visual_model(), track=False).strip()
-    record["qa"] = qa + [{"q": question, "a": answer}]
-    write_scene(ROOT, index, record)
-    return answer
+    return _visual_director().ask_scene(index, question)
 
 @app.route("/api/scene/<int:index>", methods=["GET"])
 def api_scene_get(index):
