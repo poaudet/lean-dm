@@ -51,6 +51,16 @@
       <input id="campaign-new" type="text">
       <button class="ghost" data-action="create-campaign">Create campaign</button>
     </div>
+    <div class="row">
+      <label for="campaign-character">Start from character</label>
+      <select id="campaign-character"></select>
+      <label for="campaign-lore">with lore</label>
+      <select id="campaign-lore"></select>
+    </div>
+    <div class="row">
+      <label for="campaign-from">Or continue from campaign (character, lore and a short summary; never the history)</label>
+      <select id="campaign-from"></select>
+    </div>
     <div class="err" id="e_campaign"></div>
     <button data-action="switch-campaign">Switch &amp; restart</button>
     <button class="ghost" data-action="restart">Restart server</button>
@@ -84,6 +94,23 @@ async function load() {
   renderGroups();
   render();
   await loadCampaigns();
+  await loadLibrary();
+}
+
+async function loadLibrary() {
+  try {
+    const r = await fetch('/api/library');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not load the library');
+    for (const [id, names] of [['campaign-character', d.characters], ['campaign-lore', d.lore]]) {
+      const current = $(id).value;
+      $(id).innerHTML = '<option value="">(none)</option>' + names.map(name =>
+        '<option value="' + esc(name) + '">' + esc(name) + '</option>').join('');
+      $(id).value = current;
+    }
+  } catch (err) {
+    $('e_campaign').textContent = err.message;
+  }
 }
 
 async function loadCampaigns(selected) {
@@ -94,11 +121,28 @@ async function loadCampaigns(selected) {
     $('campaign-select').innerHTML = d.campaigns.map(name =>
       `<option value="${esc(name)}">${esc(name)}</option>`).join('');
     $('campaign-select').value = selected ?? d.current;
+    const from = $('campaign-from');
+    const keep = from.value;
+    from.innerHTML = '<option value="">(none)</option>' + d.campaigns.map(name =>
+      '<option value="' + esc(name) + '">' + esc(name) + '</option>').join('');
+    from.value = keep;
     return true;
   } catch (err) {
     $('e_campaign').textContent = err.message;
     return false;
   }
+}
+
+function campaignStartBody() {
+  const from = $('campaign-from').value;
+  const fromLibrary = !from;
+  return {
+    action: 'create',
+    name: $('campaign-new').value,
+    from: from,
+    character: fromLibrary ? $('campaign-character').value : '',
+    lore: fromLibrary ? $('campaign-lore').value : ''
+  };
 }
 
 async function createCampaign() {
@@ -108,7 +152,7 @@ async function createCampaign() {
     const r = await fetch('/api/campaigns', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'create', name: $('campaign-new').value })
+      body: JSON.stringify(campaignStartBody())
     });
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || 'Could not create campaign');
