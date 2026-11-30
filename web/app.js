@@ -420,6 +420,11 @@ function renderNotesTab(force = false) {
     if (!force && $('notes-items').contains(document.activeElement)) return;
     const notes = data.notes || [];
     let h = '';
+    if (data.routing === false) {
+      h += '<div style="padding:10px;border:1px solid #b58900;border-radius:8px;margin-bottom:10px;font-size:0.85em">'
+        + '<strong>OOC note routing is off.</strong> Messages starting with // are sent to the story as normal play, '
+        + 'not answered here. Turn it on in <a href="/config">Settings</a> (Notes).</div>';
+    }
     if (!notes.length) {
       h += '<p style="color:var(--text-muted)">(No OOC notes yet. Use //, ooc:, or note to dm: in the chat input.)</p>';
     } else {
