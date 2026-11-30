@@ -15,7 +15,7 @@ This file is for coding agents and maintainers working in this repository. It de
 ```bash
 python -m pip install -r requirements-dev.txt
 python -m pytest tests/
-ruff check dm.py analyst.py arc.py campaign.py config.py ledger.py narrator_context.py steering.py storage.py style_guard.py
+ruff check dm.py model_client.py visual_director.py analyst.py arc.py campaign.py config.py ledger.py narrator_context.py steering.py storage.py style_guard.py
 mypy --strict campaign.py storage.py style_guard.py
 ```
 
@@ -25,12 +25,14 @@ Browser tests (`tests/test_web_browser.py` and the `.js` files in tests/) are sk
 
 ## Architecture
 
-- `dm.py`: Flask app, CLI, turn engine (`run_turn`, undo, retry), model calls, all `/api` routes, the visual director.
+- `dm.py`: Flask app, CLI, turn engine (`run_turn`, undo, retry), all `/api` routes, and application wiring.
+- `model_client.py`: chat completion and streaming operations over injected transport/retry functions.
+- `visual_director.py`: on-demand scene description, image generation, and picture Q&A, independent of Flask.
 - `config.py`: settings schema (`FIELDS`), global and campaign scopes, validation.
 - `campaign.py`: campaign paths and locks, premise composition, the character sheet, the library, the start-from-campaign seed, and the picture storage and prompt helpers. Typed for strict mypy.
 - `analyst.py`: optional director's brief, OOC notes routing, prompt caps.
 - `arc.py`: hidden arc planning, pacing, record pass. Debug-only exposure (D-33, D-37).
-- `steering.py`: player-facing objective and open question.
+- `steering.py`: hidden narrative objective/open question plus player-perceivable live hook and progress fields.
 - `ledger.py`: canon ledger operations and rendering.
 - `narrator_context.py`: assembles the narrator's context and the brief field meanings.
 - `storage.py`: atomic writes, JSONL append, model JSON parsing. Typed for strict mypy.

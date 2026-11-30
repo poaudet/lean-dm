@@ -1,4 +1,4 @@
-"""steering.py — player-facing steering state (objective, open question, live lead).
+"""steering.py — internal narrative steering and player-perceivable leads.
 
 Doctrine:
 - Steering remains a compact, separate summary; the complete arc is inspectable only
@@ -150,7 +150,7 @@ def stalled_steering(previous, msg_idx):
 
 
 def render_steering(state):
-    """Render the compact steering summary for narrator and analyst prompts."""
+    """Render full, hidden steering for internal director prompts."""
     if not isinstance(state, dict):
         return ""
     lines = []
@@ -173,3 +173,12 @@ def player_fields(state):
         "active_hook": _text(state.get("active_hook"), MAX_HOOK) or None,
         "turns_since_progress": _counter(state),
     }
+
+
+
+def render_player_steering(state):
+    """Render only the live lead that can be shared with an OOC player response."""
+    if not isinstance(state, dict):
+        return ""
+    hook = _text(state.get("active_hook"), MAX_HOOK)
+    return f"Live lead: {hook}" if hook else ""

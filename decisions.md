@@ -399,3 +399,10 @@ Alternatives considered: all fields always in the premise (long background can p
 Decision: A picture is made only when the player asks for it, for one narrator reply. Its input is a frozen packet: the premise (including pinned traits and appearance), the writing style, and the last three visible exchanges ending at that reply. The visual director (the visual director model, or the narrator model when empty) describes the scene as JSON, and the picture prompt is built from that description in code. The prompt is shown read-only. Clarifying questions are answered from the frozen packet and cannot change the prompt or the picture. Pictures are saved under `scenes/<index>` with `scene.json` and `image.png`. Undo and retry remove the pictures of the replies they remove. A failed picture keeps its description, so retrying reuses the same prompt. The analyst brief, ledger, notes, arc, steering and unpinned sheet fields are not inputs. Pictures are off by default and need an image-capable model.
 
 Alternatives considered: feeding the brief's scene fields (needs an analyst schema change, deferred); editable prompts (the picture would stop following the story); a picture for every reply (cost and clutter).
+
+
+## D-41  Hidden steering is not exposed to OOC responses
+
+Amends D-36 and the visibility wording in D-37. `objective` and `open_question` are internal narrative steering fields; they must not be included in player-facing state or OOC answer context. `active_hook` is a player-perceivable lead and may be shared with the player. Internal analyst and record consumers continue to receive full steering. OOC responses receive only the live lead, not the hidden objective or open question. This is a disclosure boundary, independent of the arc debug visibility in D-33/D-37.
+
+Alternatives considered: hide all steering from internal consumers (breaks continuity direction); include the complete steering summary in OOC context (allows hidden plot direction to be disclosed); expose the hidden fields through the Now panel (breaks the distinction between internal goal and player-facing lead).

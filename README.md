@@ -32,11 +32,13 @@ Doctrine: **Files are the source of truth; context is assembled by code.**
 
 ```
 lean-dm/
-├── dm.py                     # Main entry point, Campaign context, Flask web & CLI
+├── dm.py                     # Main entry point, Flask routes, turn engine & CLI
+├── model_client.py            # Chat completion and streaming client
+├── visual_director.py         # On-demand scene description, image generation & Q&A
 ├── config.py                 # Configuration schema, coercion & dual-scope persistence
 ├── analyst.py                # Pre-turn director's brief & OOC notes routing
 ├── arc.py                    # Hidden arc planning, difficulty scheduling & record pass
-├── steering.py               # Player-facing steering state (objective, open question)
+├── steering.py               # Hidden objective/question and player-safe live lead
 ├── campaign.py               # Campaign filesystem paths and locks
 ├── ledger.py                 # Canon ledger operations and rendering
 ├── narrator_context.py       # Narrator context, brief field meanings, word target
@@ -212,7 +214,7 @@ Tests run using pytest and use temporary isolated directories via `DM_CAMPAIGNS_
 ```bash
 python -m pip install -r requirements-dev.txt
 python -m pytest tests/
-ruff check dm.py analyst.py arc.py campaign.py config.py ledger.py narrator_context.py steering.py storage.py style_guard.py
+ruff check dm.py model_client.py visual_director.py analyst.py arc.py campaign.py config.py ledger.py narrator_context.py steering.py storage.py style_guard.py
 mypy --strict campaign.py storage.py style_guard.py
 ```
 
