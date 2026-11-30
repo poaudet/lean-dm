@@ -59,6 +59,7 @@ lean-dm/
         ├── character.md      # The player's character (fixed canon)
         ├── lore.md           # The world lore (fixed canon)
         ├── sheet.json        # Character sheet fields; only pinned fields reach the premise
+        ├── scenes/           # On-demand pictures: <index>/scene.json (inputs, description, prompt, questions) and image.png
         ├── premise.md        # Derived from character.md and lore.md; read by the narrator
         ├── summary.md        # Folded chapter summaries
         ├── ledger.json       # Canon state index (entities, items, threads, clocks)
@@ -183,6 +184,7 @@ python dm.py --show-context
 - `POST /api/character` and `POST /api/lore`: Atomically update `character.md` or `lore.md` (retaining a .bak copy) and regenerate `premise.md`.
 - `POST /api/premise`: Legacy; edits the lore and regenerates `premise.md`.
 - `GET /api/sheet` and `POST /api/sheet`: Read or replace the character sheet. Pinned fields are regenerated into `premise.md`; unpinned fields are never sent to the model.
+- `GET /api/scene/<index>`, `POST /api/scene/<index>` (describes the reply and makes its picture; off unless Settings > Pictures is on), `POST /api/scene/<index>/ask` (a question about the picture; the prompt cannot change), and `GET /api/scene/<index>/image`.
 - `POST /api/ledger`: Pin, delete, or upsert entries (`{"action": "pin|delete|upsert", ...}`).
 - `GET /api/notes`: Returns OOC notes list.
 - `POST /api/notes/<id>/canon`: Promotes an OOC note or proposal to canon.
