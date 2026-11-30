@@ -1688,7 +1688,7 @@ def api_restart():
 
 @app.route("/api/notes", methods=["GET"])
 def api_notes_get():
-    return jsonify({"notes": analyst.load_notes(ROOT)})
+    return jsonify({"notes": analyst.load_notes(ROOT), "routing": bool(cfg.notes_routing)})
 
 @app.route("/api/notes/<note_id>/canon", methods=["POST"])
 def api_notes_canon(note_id):
