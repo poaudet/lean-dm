@@ -115,7 +115,7 @@ function updateMeter(s) {
 
 // Tabs & Sidebar
 function setTab(t) {
-  if (sideDirty.size && t !== currentTab) {
+  if ((sideDirty.size || sheetDirty) && t !== currentTab) {
     toast('Save your sidebar edits before changing tabs', 'err');
     return;
   }
@@ -142,6 +142,9 @@ function initSide() {
       <textarea id="prem-lore" rows="10" style="width:100%" placeholder="The world: setting, factions, history, the rules of the place..."></textarea>
       <button data-action="save-lore">Save Lore</button>
       <button class="ghost" data-action="library-lore">Save to library</button>
+      <h3 style="margin-top:16px">Character sheet</h3>
+      <p class="hint">Pinned fields steer the narration. Unpinned fields stay on this screen only.</p>
+      <div id="sheet-editor"></div>
       <h3 style="margin-top:16px">Style Notes</h3>
       <textarea id="style-notes-text" rows="4" style="width:100%" placeholder="Custom writing style instructions..."></textarea>
       <button class="ghost" data-action="save-style">Save Style Notes</button>
@@ -173,8 +176,93 @@ function initSide() {
   `;
 }
 
+const SHEET_PINNED_LIMIT = 1500;
+let sheetFields = [];
+let sheetDirty = false;
+let lastSheetJson = '[]';
+
+function sheetPinnedSize() {
+  return sheetFields.filter(f => f.pinned).reduce((n, f) => n + f.label.length + f.text.length + 4, 0);
+}
+
+function updateSheetStatus() {
+  const status = $('sheet-status');
+  if (!status) return;
+  const size = sheetPinnedSize();
+  status.textContent = 'Pinned: ' + size + ' of ' + SHEET_PINNED_LIMIT + ' characters';
+  status.style.color = size > SHEET_PINNED_LIMIT ? 'red' : '';
+}
+
+function renderSheetEditor() {
+  const holder = $('sheet-editor');
+  if (!holder) return;
+  holder.innerHTML = '';
+  sheetFields.forEach((field, index) => {
+    const card = document.createElement('div');
+    card.style.cssText = 'border:1px solid #444;padding:6px;margin-bottom:6px';
+    const label = document.createElement('input');
+    label.placeholder = 'Label (e.g. Trait, Goal)';
+    label.maxLength = 60;
+    label.style.width = '100%';
+    label.value = field.label;
+    label.addEventListener('input', () => { field.label = label.value; sheetDirty = true; updateSheetStatus(); });
+    const text = document.createElement('textarea');
+    text.rows = 2;
+    text.maxLength = 600;
+    text.style.width = '100%';
+    text.value = field.text;
+    text.addEventListener('input', () => { field.text = text.value; sheetDirty = true; updateSheetStatus(); });
+    const pinLabel = document.createElement('label');
+    const pin = document.createElement('input');
+    pin.type = 'checkbox';
+    pin.checked = field.pinned;
+    pin.addEventListener('change', () => { field.pinned = pin.checked; sheetDirty = true; renderSheetEditor(); });
+    pinLabel.append(pin, ' pinned (steers the narration)');
+    const remove = document.createElement('button');
+    remove.className = 'ghost';
+    remove.textContent = 'Remove';
+    remove.addEventListener('click', () => { sheetFields.splice(index, 1); sheetDirty = true; renderSheetEditor(); });
+    card.append(label, text, pinLabel, remove);
+    holder.appendChild(card);
+  });
+  const status = document.createElement('p');
+  status.id = 'sheet-status';
+  const add = document.createElement('button');
+  add.className = 'ghost';
+  add.textContent = 'Add field';
+  add.addEventListener('click', () => { sheetFields.push({ label: '', text: '', pinned: false }); sheetDirty = true; renderSheetEditor(); });
+  const save = document.createElement('button');
+  save.textContent = 'Save sheet';
+  save.addEventListener('click', saveSheet);
+  holder.append(status, add, save);
+  updateSheetStatus();
+}
+
+function saveSheet() {
+  if (sheetPinnedSize() > SHEET_PINNED_LIMIT) { toast('Pinned fields are too long', 'err'); return; }
+  const fields = sheetFields.map(f => ({ label: f.label.trim(), text: f.text.trim(), pinned: f.pinned }));
+  fetch('/api/sheet', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields })
+  }).then(r => r.json().then(d => ({ ok: r.ok, d }))).then(({ ok, d }) => {
+    if (ok && d.ok) {
+      sheetDirty = false;
+      toast('Character sheet saved', 'success');
+      return refresh(false);
+    }
+    toast(d.error || 'Failed to save the sheet', 'err');
+  }).catch(() => toast('Failed to save the sheet', 'err'));
+}
+
 function renderSide() {
   if (!state) return;
+  const incomingSheet = JSON.stringify(state.sheet || []);
+  if (!sheetDirty && incomingSheet !== lastSheetJson) {
+    lastSheetJson = incomingSheet;
+    sheetFields = JSON.parse(incomingSheet);
+    renderSheetEditor();
+  }
   for (const [id, value] of [['prem-char', state.character || ''], ['prem-lore', state.lore || ''], ['style-notes-text', state.style_notes || '']]) {
     const el = $(id);
     if (!sideDirty.has(id) && document.activeElement !== el) {
