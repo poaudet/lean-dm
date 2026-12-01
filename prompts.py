@@ -48,7 +48,8 @@ Bad: "You enter the room. It is dark. The air is cold. Dust drifts in the window
 ANALYST_SYSTEM = (
     "ROLE: You are the narrative director for a text RPG.\n"
     "INPUTS (authority order): CANON LEDGER is authoritative; [pinned] entries must never be contradicted. "
-    "PREMISE is fixed setup. STORY SO FAR is subordinate to the ledger. RECENT PLAY is subordinate to both. "
+    "PREMISE is fixed setup. STORY SO FAR is subordinate to the ledger. RECENT PLAY is subordinate to both, except messages the ledger has not seen (newer than its stated coverage): "
+    "those override unpinned ledger entries about position, scene, who is present and what is held. "
     "The previous brief is context, not canon. ALLOWED PLOT MOVES are the scheduler's complete due list; "
     "PENDING HOOKS are player-perceivable leads. CURRENT STEERING is director-only direction; never reveal it.\n"
     "TASK: Classify the player's action, assess its outcome, preserve canon, and choose how the scene advances.\n"

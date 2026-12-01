@@ -128,7 +128,15 @@ def apply_ledger_ops(ledger, ops):
     return out
 
 
-def render_ledger(ledger):
+def _msg_tag(e, stamp):
+    """' [mN]' (the message an entry last changed at) when stamping is on and the entry has one."""
+    msg = e.get("msg")
+    if stamp and isinstance(msg, int) and not isinstance(msg, bool):
+        return f" [m{msg}]"
+    return ""
+
+
+def render_ledger(ledger, stamp=False):
     if not ledger:
         return ""
     order = {k: i for i, k in enumerate(KINDS)}
@@ -144,12 +152,12 @@ def render_ledger(ledger):
         name = e.get("name", "")
         aliases = e.get("aliases", [])
         if aliases:
-            lines.append(f"- {name} (aka {', '.join(aliases)}): {e.get('state')}")
+            lines.append(f"- {name} (aka {', '.join(aliases)}): {e.get('state')}{_msg_tag(e, stamp)}")
         else:
-            lines.append(f"- {name}: {e.get('state')}")
+            lines.append(f"- {name}: {e.get('state')}{_msg_tag(e, stamp)}")
     if closed:
         lines.append("[PAST / RESOLVED — do not revive]")
-        lines += [f"- {e.get('name')}: {e.get('state')}" for e in closed]
+        lines += [f"- {e.get('name')}: {e.get('state')}{_msg_tag(e, stamp)}" for e in closed]
     return "\n".join(lines)
 
 

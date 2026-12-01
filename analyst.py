@@ -473,7 +473,15 @@ def _truncate_tok(text, budget):
     return text[-limit:]
 
 
-def analyst_ledger_text(ledger):
+def _msg_tag(e, stamp):
+    """' [mN]' (the message an entry last changed at) when stamping is on and the entry has one."""
+    msg = e.get("msg")
+    if stamp and isinstance(msg, int) and not isinstance(msg, bool):
+        return f" [m{msg}]"
+    return ""
+
+
+def analyst_ledger_text(ledger, stamp=False):
     """C1: the analyst's own copy of the canon ledger, with pinned entries marked.
 
     `ledger.render_ledger()` is the narrator-facing render and stays byte-identical, so
@@ -494,10 +502,10 @@ def analyst_ledger_text(ledger):
             cur = e.get("kind")
             lines.append(f"[{str(cur).upper()}]")
         mark = " [pinned]" if e.get("pinned") else ""
-        lines.append(f"- {e.get('name')}: {e.get('state')}{mark}")
+        lines.append(f"- {e.get('name')}: {e.get('state')}{_msg_tag(e, stamp)}{mark}")
     if closed:
         lines.append("[PAST / RESOLVED \u2014 do not revive]")
-        lines += [f"- {e.get('name')}: {e.get('state')}" for e in closed]
+        lines += [f"- {e.get('name')}: {e.get('state')}{_msg_tag(e, stamp)}" for e in closed]
     return "\n".join(lines)
 
 
@@ -553,7 +561,8 @@ def _is_retryable(exc):
 
 def run_analyst(root, history, player_action, allowed_moves, style_guard_list, chat_fn,
                 ledger_text="", act_goal="", steering_text="", defer_counts=None,
-                premise="", summary="", hooks=None, previous_brief=None, ledger=None):
+                premise="", summary="", hooks=None, previous_brief=None, ledger=None,
+                ledger_through=None):
     """Run analyst model call with timeout, one retry, and fallback (C1, C4)."""
     model = cfg.analyst_model or cfg.scribe_model or cfg.model
     allowed_ids = {m["id"]: m for m in allowed_moves} if allowed_moves else {}
@@ -563,17 +572,30 @@ def run_analyst(root, history, player_action, allowed_moves, style_guard_list, c
     h_tail = history[-2 * n_turns:] if len(history) > 2 * n_turns else history
 
     # C1: cap every assembled context section, not only the premise/summary/ledger.
-    canon = analyst_ledger_text(ledger) or ledger_text
+    try:
+        through = int(ledger_through) if ledger_through is not None else None
+    except (TypeError, ValueError):
+        through = None
+    canon = analyst_ledger_text(ledger, stamp=through is not None) or ledger_text
     prev_json = json.dumps(previous_brief, ensure_ascii=False) if previous_brief else ""
     play_str = "\n".join(f"[{i}] {'PLAYER' if m['role'] == 'user' else 'DM'}: {m['content']}"
-                          for i, m in enumerate(h_tail))
+                          for i, m in enumerate(h_tail, start=len(history) - len(h_tail)))
+    ledger_name = "CANON LEDGER (authoritative; [pinned] entries are immutable):"
+    play_name = "RECENT PLAY (subordinate to ledger and summary):"
+    if through is not None:
+        seen = f"message {through - 1}" if through > 0 else "no message"
+        ledger_name = (f"CANON LEDGER (authoritative durable canon, current through {seen}; [pinned] entries are "
+                       "immutable; [mN] = the message the entry last changed at):")
+        play_name = (f"RECENT PLAY (messages {len(history) - len(h_tail)}-{len(history) - 1}; messages from "
+                     f"{through} on are NEWER than the ledger and win over unpinned entries about position, scene, "
+                     "who is present and what is held):")
     sections = [
-        ("CANON LEDGER (authoritative; [pinned] entries are immutable):", canon),
+        (ledger_name, canon),
         ("PREMISE (fixed setup):", premise),
         ("STORY SO FAR (subordinate to ledger and premise):",
          _truncate_tok(summary, cfg.analyst_summary_tok)),
         ("PREVIOUS BRIEF (context only):", prev_json),
-        ("RECENT PLAY (subordinate to ledger and summary):", play_str),
+        (play_name, play_str),
         ("CURRENT ACT GOAL:", act_goal),
         ("CURRENT STEERING (internal; hidden from the player):", steering_text),
         ("PENDING HOOKS (player-perceivable):",
