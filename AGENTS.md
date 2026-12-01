@@ -7,7 +7,7 @@ This file is for coding agents and maintainers working in this repository. It de
 - Work on a branch from main. Never commit to main directly; merge through a pull request.
 - Keep changes focused. No drive-by formatting, import reordering, or dependency changes without approval.
 - Before a commit: run the commands below, check `git status`, and stage files by explicit path.
-- A product or contract choice goes into decisions.md as a new D-entry (next number: D-41).
+- A product or contract choice goes into decisions.md as a new D-entry (next number: D-43).
 - Pull request description: what changed and why, files touched, follow-ups, and what CI must confirm.
 
 ## Commands

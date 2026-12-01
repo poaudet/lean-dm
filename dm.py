@@ -264,7 +264,8 @@ def build_context(history, brief=None):
     return assemble_context(
         history, brief, folded_count=k, premise=read(PREMISE),
         summary=read(SUMMARY) if k else "",
-        canon=render_ledger(load_ledger()) if cfg.ledger_enabled else "",
+        canon=render_ledger(load_ledger(), stamp=True) if cfg.ledger_enabled else "",
+        ledger_through=ledgered(),
         # D3: the last K OOC answers, so the narrator knows what the player was told.
         notes=render_notes(analyst.load_notes(ROOT)) if cfg.notes_routing else "",
     )
@@ -819,6 +820,7 @@ def run_turn(text="", stream=False, lock_acquired=False, retry=False, rerun_anal
                     hooks=_pending_hooks(arc.load_arc(ROOT)) if cfg.arc_enabled else None,
                     previous_brief=analyst.load_brief_for_msg(ROOT, len(history) - 2),
                     ledger=ledger,
+                    ledger_through=ledgered(),
                     defer_counts=_defer_counts(),
                 )
                 if shorter:
@@ -971,6 +973,7 @@ def _retry_brief(h, rerun_analyst):
         hooks=_pending_hooks(arc.load_arc(ROOT)) if cfg.arc_enabled else None,
         previous_brief=analyst.load_brief_for_msg(ROOT, player_idx - 2),
         ledger=ledger,
+        ledger_through=ledgered(),
         defer_counts=_defer_counts(),
     )
     analyst.save_brief(ROOT, player_idx, source, model_used, ms, brief)

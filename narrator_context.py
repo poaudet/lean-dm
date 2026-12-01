@@ -99,8 +99,26 @@ def render_notes(notes, limit=None):
     return "\n".join(lines)
 
 
+def ledger_header(through, total):
+    """Freshness line for the ledger block: which messages it has seen, and that newer play wins."""
+    tail = ("Entries are tagged [mN], the message they last changed at. The ledger still decides durable facts "
+            "the recent play does not change (names, debts, deadlines, who owns what). "
+            "Never mention it to the player.\n")
+    try:
+        through, total = int(through), int(total)
+    except (TypeError, ValueError):
+        return ("CANON LEDGER — durable canon, possibly behind the play above. Where the recent play shows a change "
+                "(position, scene, who is present, what is held), the recent play wins. " + tail)
+    seen = f"messages 0–{through - 1}" if through > 0 else "no messages"
+    if through >= total:
+        return f"CANON LEDGER — durable canon; it has seen {seen}, up to date with the play above. " + tail
+    return (f"CANON LEDGER — durable canon; it has seen {seen} only. The play above runs to message {total - 1}. "
+            f"Messages {through}–{total - 1} are NEWER than the ledger: where they show a change (position, scene, "
+            "who is present, what is held), the newer play wins over the ledger entry. " + tail)
+
+
 def assemble_context(history, brief=None, *, folded_count, premise, summary, canon,
-                     notes=""):
+                     notes="", ledger_through=None):
     """Assemble a prompt using a snapshot of campaign state."""
     parts = [cfg.system_prompt]
     if premise:
@@ -148,8 +166,7 @@ def assemble_context(history, brief=None, *, folded_count, premise, summary, can
     has_extra_instructions = bool(guard or brief or notes)
     if canon and has_player_action:   # volatile part goes LAST to keep the prefix cacheable
         msgs[-1] = {"role": "user", "content": msgs[-1]["content"] +
-                    "\n\n---\nCANON LEDGER — authoritative current state. If it conflicts with your recollection "
-                    "of earlier turns, the ledger wins. Never mention it to the player.\n" + canon}
+                    "\n\n---\n" + ledger_header(ledger_through, len(history)) + canon}
         suffix = ("\n--- end of ledger" if has_extra_instructions else
                   "\n\n--- end of ledger: now narrate the outcome of the player's action above.")
         msgs[-1]["content"] += suffix
