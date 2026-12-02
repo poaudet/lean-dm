@@ -133,6 +133,13 @@ FIELDS = [
       "Model that returns images from chat completions. Empty = pictures unavailable.", scope="global"),
     F("visual_model", "Visual director model", "str", "", "Pictures",
       "Writes the scene description for a picture. Empty = narrator model.", scope="global"),
+    F("visual_base_url", "Visual endpoint", "str", "", "Pictures",
+      "OpenAI-compatible base URL for the visual director and its pictures. Empty = Endpoint above.", scope="global"),
+    F("visual_api_key", "Visual API key", "secret", "", "Pictures",
+      "Key for the visual endpoint. Empty = API key above. Stored in settings.json (chmod 600).", scope="global"),
+    F("image_api", "Image API", "select", "chat", "Pictures",
+      "chat: chat completions that return the picture in the message (OpenRouter). images: OpenAI-style /images/generations.",
+      scope="global", options=["chat", "images"]),
     # ---- analyst & notes
     F("analyst_enabled", "Analyst brief", "bool", False, "Analyst", "Produce director's brief before narrator.", scope="campaign"),
     F("notes_routing", "Notes routing", "bool", True, "Notes",
@@ -352,9 +359,9 @@ class Config:
                 if self._campaign_path and self._campaign_path.exists():
                     atomic_write(self._campaign_path, "{}")
                 return
-            key = self._vals["api_key"]
+            keys = {k: self._vals[k] for k in ("api_key", "visual_api_key")}
             self._vals = {f["key"]: f["default"] for f in FIELDS}
-            self._vals["api_key"] = key          # keep the secret
+            self._vals.update(keys)              # keep the secrets
             self.save()
 
     def public(self):

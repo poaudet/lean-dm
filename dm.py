@@ -299,13 +299,13 @@ class ApiError(RuntimeError):
 
 TRANSIENT = (requests.ConnectionError, requests.Timeout, ApiError)
 
-def _raw_post(payload, stream=False, timeout=None):
-    url = f"{cfg.base_url.rstrip('/')}/chat/completions"
+def _post_to(base_url, api_key, payload, stream=False, timeout=None, path="/chat/completions"):
+    url = f"{base_url.rstrip('/')}{path}"
     # FIX4: an explicit timeout bounds the call itself. Without it the analyst thread
     # would keep its HTTP request alive for cfg.timeout_sec (600 s) after the analyst
     # timeout had already fired and returned a fallback brief.
     read_timeout = timeout if timeout is not None else cfg.timeout_sec
-    r = requests.post(url, headers={"Authorization": f"Bearer {cfg.api_key}"}, json=payload,
+    r = requests.post(url, headers={"Authorization": f"Bearer {api_key}"}, json=payload,
                       timeout=(10, read_timeout), stream=stream)
     if r.status_code >= 400:
         wait = None
@@ -315,6 +315,9 @@ def _raw_post(payload, stream=False, timeout=None):
             pass
         raise ApiError(f"HTTP {r.status_code}: {r.text[:300]}", retry=r.status_code in RETRY_CODES, wait=wait)
     return r
+
+def _raw_post(payload, stream=False, timeout=None, path="/chat/completions"):
+    return _post_to(cfg.base_url, cfg.api_key, payload, stream=stream, timeout=timeout, path=path)
 
 def _with_retries(fn, retries=None):
     n = (cfg.retries if retries is None else retries) + 1
@@ -1323,10 +1326,27 @@ def api_premise():
 
 SCENE_LOCK = threading.Lock()
 
+def visual_endpoint_set():
+    return bool(cfg.visual_base_url.strip() or cfg.visual_api_key.strip())
+
+def _visual_raw_post(payload, stream=False, timeout=None, path="/chat/completions"):
+    return _post_to(cfg.visual_base_url.strip() or cfg.base_url, cfg.visual_api_key.strip() or cfg.api_key,
+                    payload, stream=stream, timeout=timeout, path=path)
+
+def _visual_chat_complete(messages, model=None, **extra):
+    client = model_client.ModelClient(
+        config=cfg, api_error=ApiError, raw_post=_visual_raw_post, with_retries=_with_retries,
+        with_fallback=_with_fallback, note_usage=note_usage, narrator_extra=narrator_extra,
+        retry_codes=RETRY_CODES,
+    )
+    return client.chat_complete(messages, model=model, **extra)
+
 def _visual_director():
+    routed = visual_endpoint_set()  # no override: the narrator's endpoint and key, as before
     return visual_director.VisualDirector(
         config=cfg, root=ROOT, premise=PREMISE, read_file=read, load_history=load_history,
-        chat_complete=chat_complete, raw_post=_raw_post, with_retries=_with_retries,
+        chat_complete=_visual_chat_complete if routed else chat_complete,
+        raw_post=_visual_raw_post if routed else _raw_post, with_retries=_with_retries,
         api_error=ApiError, read_style_preset=read_style_preset, recent_exchanges=recent_exchanges,
         scene_packet=scene_packet, scene_messages=scene_messages, parse_scene=parse_scene,
         strip_code_fence=strip_code_fence, build_image_prompt=build_image_prompt,
