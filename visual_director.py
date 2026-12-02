@@ -50,6 +50,8 @@ class VisualDirector:
         """Ask the image model for one picture; returns the image bytes."""
         if not self.config.image_model:
             raise self.api_error("no image model is set in Settings")
+        if self.config.image_api in ("images", "openrouter"):
+            return self.generate_image_via_images(prompt)
         payload = {"model": self.config.image_model, "messages": [{"role": "user", "content": prompt}],
                    "modalities": ["image", "text"], "stream": False}
 
@@ -72,6 +74,32 @@ class VisualDirector:
                 raise self.api_error("the image model returned no picture")
             try:
                 return base64.b64decode(url.split(";base64,", 1)[1])
+            except ValueError:
+                raise self.api_error("the picture data was not valid base64")
+
+        return self.with_retries(go)
+
+    def generate_image_via_images(self, prompt):
+        """OpenAI-style /images/generations or OpenRouter /images: the picture comes back as base64 in data[0]."""
+        payload = {"model": self.config.image_model, "prompt": prompt, "n": 1, "response_format": "b64_json"}
+        path = "/images" if self.config.image_api == "openrouter" else "/images/generations"
+
+        def go():
+            response = self.raw_post(payload, timeout=180, path=path)
+            try:
+                data = response.json()
+            except ValueError:
+                raise self.api_error("non-JSON image response", retry=True)
+            if not isinstance(data, dict):
+                raise self.api_error("unexpected image response")
+            if data.get("error"):
+                raise self.api_error(f"image API error: {str(data['error'])[:300]}")
+            items = data.get("data") or []
+            encoded = items[0].get("b64_json") if items and isinstance(items[0], dict) else None
+            if not isinstance(encoded, str) or not encoded:
+                raise self.api_error("the image model returned no picture")
+            try:
+                return base64.b64decode(encoded)
             except ValueError:
                 raise self.api_error("the picture data was not valid base64")
 
