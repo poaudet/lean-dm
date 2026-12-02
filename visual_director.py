@@ -50,7 +50,7 @@ class VisualDirector:
         """Ask the image model for one picture; returns the image bytes."""
         if not self.config.image_model:
             raise self.api_error("no image model is set in Settings")
-        if self.config.image_api == "images":
+        if self.config.image_api in ("images", "openrouter"):
             return self.generate_image_via_images(prompt)
         payload = {"model": self.config.image_model, "messages": [{"role": "user", "content": prompt}],
                    "modalities": ["image", "text"], "stream": False}
@@ -80,11 +80,12 @@ class VisualDirector:
         return self.with_retries(go)
 
     def generate_image_via_images(self, prompt):
-        """OpenAI-style /images/generations: the picture comes back as base64 in data[0]."""
+        """OpenAI-style /images/generations or OpenRouter /images: the picture comes back as base64 in data[0]."""
         payload = {"model": self.config.image_model, "prompt": prompt, "n": 1, "response_format": "b64_json"}
+        path = "/images" if self.config.image_api == "openrouter" else "/images/generations"
 
         def go():
-            response = self.raw_post(payload, timeout=180, path="/images/generations")
+            response = self.raw_post(payload, timeout=180, path=path)
             try:
                 data = response.json()
             except ValueError:

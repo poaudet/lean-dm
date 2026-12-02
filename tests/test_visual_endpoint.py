@@ -112,7 +112,7 @@ def test_images_api_without_base64_is_refused(monkeypatch):
 
 def test_image_api_rejects_an_unknown_choice(tmp_path):
     cfg = config.Config(tmp_path / "settings.json")
-    assert cfg.update({"image_api": "gemini"}) == {"image_api": "must be one of: chat, images"}
+    assert cfg.update({"image_api": "gemini"}) == {"image_api": "must be one of: chat, images, openrouter"}
     assert cfg.update({"image_api": "images"}) == {}
 
 
@@ -130,3 +130,15 @@ def test_reset_keeps_the_visual_key(tmp_path):
     cfg.reset()
     assert cfg.visual_api_key == "sk-visual-secret"
     assert cfg.visual_base_url == ""
+
+
+def test_openrouter_images_posts_to_its_images_path(monkeypatch):
+    _set(monkeypatch, image_api="openrouter", image_model="bytedance-seed/seedream-4.5",
+         visual_base_url="https://openrouter.ai/api/v1", visual_api_key="or-key")
+    seen = _fake_post(monkeypatch, {"created": 1748372400,
+                                    "data": [{"media_type": "image/png", "b64_json": base64.b64encode(PNG).decode()}]})
+    assert dm.generate_image("a prompt") == PNG
+    assert seen[0]["url"] == "https://openrouter.ai/api/v1/images"
+    assert seen[0]["auth"] == "Bearer or-key"
+    assert seen[0]["payload"] == {"model": "bytedance-seed/seedream-4.5", "prompt": "a prompt", "n": 1,
+                                  "response_format": "b64_json"}
