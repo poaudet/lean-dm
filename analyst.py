@@ -16,6 +16,7 @@ import threading
 import time
 import uuid
 
+import model_client
 from config import cfg
 from ledger import KINDS as LEDGER_KINDS
 from ledger import resolve_ledger_ref
@@ -638,7 +639,7 @@ def run_analyst(root, history, player_action, allowed_moves, style_guard_list, c
         # model call finishes, which defeats the timeout (D-14).
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         try:
-            future = executor.submit(chat_fn, messages, model=model, track=False, retries=0,
+            future = executor.submit(model_client.chat_with_provider, chat_fn, messages, model=model, provider_id=cfg.analyst_provider or cfg.scribe_provider, track=False, retries=0,
                                      fallback=False, timeout=remaining)
             return future.result(timeout=remaining)
         finally:
@@ -712,7 +713,7 @@ def handle_ooc_note(root, note_text, history, premise_text, summary_text, ledger
     ]
 
     try:
-        reply = chat_fn(messages, model=model, track=False, retries=1, fallback=True)
+        reply = model_client.chat_with_provider(chat_fn, messages, model=model, provider_id=cfg.analyst_provider or cfg.scribe_provider, track=False, retries=1, fallback=True)
     except Exception as e:
         reply = f"[OOC: received your note. (Error answering: {e})]"
 

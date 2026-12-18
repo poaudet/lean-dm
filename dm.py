@@ -86,9 +86,11 @@ from ledger import slug as slug
 from narrator_context import assemble_context, render_notes, shorter_words, word_target
 from narrator_context import merge_same_role as merge_same_role
 from prompts import LEDGER_PROMPT
+from providers import ProviderStore
 from storage import append_jsonl, atomic_write, clean_reply, parse_json_response
 from style_guard import compute_style_guard
 
+providers = ProviderStore(SETTINGS_PATH.with_name("providers.json"), cfg.base_url, cfg.api_key)
 logger = logging.getLogger(__name__)
 
 # ---------------- paths ----------------
@@ -316,8 +318,12 @@ def _post_to(base_url, api_key, payload, stream=False, timeout=None, path="/chat
         raise ApiError(f"HTTP {r.status_code}: {r.text[:300]}", retry=r.status_code in RETRY_CODES, wait=wait)
     return r
 
-def _raw_post(payload, stream=False, timeout=None, path="/chat/completions"):
-    return _post_to(cfg.base_url, cfg.api_key, payload, stream=stream, timeout=timeout, path=path)
+def _raw_post(payload, stream=False, timeout=None, path="/chat/completions", provider_id=None):
+    selected = provider_id or cfg.model_provider
+    provider = providers.get(selected)
+    base_url = cfg.base_url if selected == "default" else provider.get("base_url", "")
+    api_key = cfg.api_key if selected == "default" else provider.get("api_key", "")
+    return _post_to(base_url, api_key, payload, stream=stream, timeout=timeout, path=path)
 
 def _with_retries(fn, retries=None):
     n = (cfg.retries if retries is None else retries) + 1
@@ -370,10 +376,10 @@ def _model_client():
     )
 
 def chat_complete(messages, model=None, *, track=True, retries=None, fallback=True,
-                  timeout=None, **extra):
+                  timeout=None, provider_id=None, **extra):
     return _model_client().chat_complete(
         messages, model=model, track=track, retries=retries, fallback=fallback,
-        timeout=timeout, **extra,
+        timeout=timeout, provider_id=provider_id, **extra,
     )
 
 def chat_stream(messages):
@@ -425,7 +431,7 @@ def ledger_pass(upto=None):
             {"role": "system", "content": "You maintain the canon ledger of a text RPG. Output only JSON."},
             {"role": "user", "content": "CURRENT LEDGER:\n" + json.dumps(ledger, ensure_ascii=False) +
              "\n\nNEW PLAY (message index in brackets):\n" + fmt_play(h, a, b) + "\n\n" + LEDGER_PROMPT}],
-            model=scribe_model(), track=False, **scribe_extra()))
+            model=scribe_model(), track=False, provider_id=cfg.scribe_provider, **scribe_extra()))
         ops = parse_json_obj(raw)
         with LEDGER_LOCK:                               # the model call took minutes; edits made meanwhile must survive
             ledger = apply_ledger_ops(load_ledger(strict=True), ops)
@@ -467,7 +473,7 @@ def fold_if_needed():
              "Chronological and concrete: who did what, where, exact numbers, names, decisions the player made, promises, "
              "debts, what changed state. Keep long-running characters visible. End with threads still open at the end "
              "of this play. Out-of-character 'note to dm' lines are corrections: write the corrected version."}],
-            model=scribe_model(), track=False, **scribe_extra()))
+            model=scribe_model(), track=False, provider_id=cfg.scribe_provider, **scribe_extra()))
         if len(chapter) < 50:
             raise ValueError("scribe returned an empty or too-short chapter")
         summary = (summary + "\n\n" if summary else "") + header + "\n" + chapter
@@ -499,7 +505,7 @@ def _audit():
          "6. ALIAS COLLISIONS — entries that probably describe the same thing (same name, overlapping aliases, "
          "or one entry's name appearing as another's alias), with a suggested merge {\"from\": id, \"into\": id}; "
          "also flag any name or alias used by two different entries."}],
-        model=scribe_model(), track=False, **scribe_extra()))
+        model=scribe_model(), track=False, provider_id=cfg.scribe_provider, **scribe_extra()))
     atomic_write(AUDIT, f"# Continuity audit — {time.strftime('%Y-%m-%d %H:%M')}\n"
                         f"Covers messages {start}–{len(h) - 1} of {len(h)}\n\n{report}")
     set_state(audited=len(h))
@@ -1130,7 +1136,7 @@ def check_auth():
 
 @app.before_request
 def guard_admin():
-    if request.method != "POST":
+    if request.method not in ("POST", "DELETE"):
         return None
     if not _same_origin():
         return jsonify({"ok": False, "error": "cross-origin request refused", "errors": {}}), 403
@@ -1138,14 +1144,14 @@ def guard_admin():
         return None
     body = request.get_json(silent=True)
     scope = request.args.get("scope") or (body.get("scope") if isinstance(body, dict) else None) or "global"
-    if request.path == "/api/restart" or (request.path == "/api/config" and scope != "campaign"):
+    if request.path in ("/api/restart", "/api/providers") or request.path.startswith("/api/providers/") or (request.path == "/api/config" and scope != "campaign"):
         msg = ("Global settings and restart are disabled while the server is reachable without a "
                "web_password. Set one (DM_WEB_PASSWORD or settings.json) or bind to 127.0.0.1.")
         return jsonify({"ok": False, "error": msg, "errors": {}}), 403
 
 @app.before_request
 def throttle_mutating_posts():
-    if request.method != "POST":
+    if request.method not in ("POST", "DELETE"):
         return None
     now = monotonic()
     window = POST_COUNTS[request.remote_addr]
@@ -1329,9 +1335,19 @@ SCENE_LOCK = threading.Lock()
 def visual_endpoint_set():
     return bool(cfg.visual_base_url.strip() or cfg.visual_api_key.strip())
 
-def _visual_raw_post(payload, stream=False, timeout=None, path="/chat/completions"):
-    return _post_to(cfg.visual_base_url.strip() or cfg.base_url, cfg.visual_api_key.strip() or cfg.api_key,
-                    payload, stream=stream, timeout=timeout, path=path)
+def _visual_raw_post(payload, stream=False, timeout=None, path="/chat/completions", provider_id=None):
+    is_image_request = path != "/chat/completions" or bool(payload.get("modalities"))
+    provider_id = provider_id or (
+        (cfg.image_provider or cfg.visual_provider or cfg.model_provider)
+        if is_image_request else (cfg.visual_provider or cfg.model_provider)
+    )
+    provider = providers.get(provider_id)
+    legacy_visual = provider_id == "default" and (cfg.visual_base_url.strip() or cfg.visual_api_key.strip())
+    base_url = ((cfg.visual_base_url.strip() or cfg.base_url) if legacy_visual else
+                (cfg.base_url if provider_id == "default" else provider.get("base_url")))
+    api_key = ((cfg.visual_api_key.strip() or cfg.api_key) if legacy_visual else
+               (cfg.api_key if provider_id == "default" else provider.get("api_key")))
+    return _post_to(base_url, api_key, payload, stream=stream, timeout=timeout, path=path)
 
 def _visual_chat_complete(messages, model=None, **extra):
     client = model_client.ModelClient(
@@ -1339,14 +1355,17 @@ def _visual_chat_complete(messages, model=None, **extra):
         with_fallback=_with_fallback, note_usage=note_usage, narrator_extra=narrator_extra,
         retry_codes=RETRY_CODES,
     )
-    return client.chat_complete(messages, model=model, **extra)
+    return client.chat_complete(messages, model=model, provider_id=extra.pop("provider_id", None) or cfg.visual_provider or cfg.model_provider, **extra)
 
 def _visual_director():
-    routed = visual_endpoint_set()  # no override: the narrator's endpoint and key, as before
+    visual_provider = cfg.visual_provider or cfg.model_provider
+    image_provider = cfg.image_provider or visual_provider
+    visual_routed = visual_endpoint_set() or visual_provider != cfg.model_provider
+    image_routed = visual_routed or image_provider != cfg.model_provider
     return visual_director.VisualDirector(
         config=cfg, root=ROOT, premise=PREMISE, read_file=read, load_history=load_history,
-        chat_complete=_visual_chat_complete if routed else chat_complete,
-        raw_post=_visual_raw_post if routed else _raw_post, with_retries=_with_retries,
+        chat_complete=_visual_chat_complete if visual_routed else chat_complete,
+        raw_post=_visual_raw_post if image_routed else _raw_post, with_retries=_with_retries,
         api_error=ApiError, read_style_preset=read_style_preset, recent_exchanges=recent_exchanges,
         scene_packet=scene_packet, scene_messages=scene_messages, parse_scene=parse_scene,
         strip_code_fence=strip_code_fence, build_image_prompt=build_image_prompt,
@@ -1570,6 +1589,53 @@ def api_library_save():
     except FileExistsError:
         return jsonify({"error": "a library entry with that name already exists"}), 409
     return jsonify({"ok": True, "name": slug})
+
+@app.route("/api/providers", methods=["GET"])
+def api_providers_get():
+    return jsonify({"providers": providers.public()})
+
+
+@app.route("/api/providers", methods=["POST"])
+def api_providers_save():
+    body = request.get_json(silent=True) or {}
+    try:
+        provider_id = providers.update(body)
+        if provider_id == "default":
+            provider = providers.get("default")
+            errors = cfg.update({"base_url": provider["base_url"], "api_key": provider["api_key"]})
+            if errors:
+                return jsonify({"ok": False, "error": str(errors)}), 400
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    return jsonify({"ok": True, "id": provider_id, "providers": providers.public()})
+
+
+@app.route("/api/providers/<provider_id>", methods=["DELETE"])
+def api_providers_delete(provider_id):
+    assigned = ("model_provider", "fallback_provider", "scribe_provider", "analyst_provider",
+                "planner_provider", "visual_provider", "image_provider")
+    if provider_id in {getattr(cfg, key) for key in assigned}:
+        return jsonify({"error": "provider is assigned to a model role; reassign it before deleting"}), 409
+    try:
+        providers.delete(provider_id)
+    except KeyError:
+        return jsonify({"error": "provider not found"}), 404
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "providers": providers.public()})
+
+
+@app.route("/api/providers/<provider_id>/models", methods=["GET"])
+def api_provider_models(provider_id):
+    if not any(p["id"] == provider_id for p in providers.public()):
+        return jsonify({"error": "provider not found"}), 404
+    try:
+        return jsonify({"models": providers.models(provider_id)})
+    except requests.RequestException as e:
+        return jsonify({"error": f"provider model request failed: {str(e)[:240]}"}), 502
+    except (ValueError, KeyError) as e:
+        return jsonify({"error": str(e)}), 400
+
 
 @app.route("/api/config", methods=["GET"])
 def api_config_get():

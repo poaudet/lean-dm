@@ -17,14 +17,21 @@ class ModelClient:
         self.retry_codes = retry_codes
 
     def chat_complete(self, messages, model=None, *, track=True, retries=None, fallback=True,
-                      timeout=None, **extra):
+                      timeout=None, provider_id=None, **extra):
         """Keep timeout out of the provider payload and pass it to the transport."""
         def call(m):
             def go():
-                response = self.raw_post(
-                    {"model": m, "messages": messages, "stream": False, **extra},
-                    timeout=timeout,
-                )
+                primary_model = model or self.config.model
+                selected_provider = provider_id or getattr(self.config, "model_provider", "default")
+                if m != primary_model:
+                    selected_provider = getattr(self.config, "fallback_provider", selected_provider)
+                payload = {"model": m, "messages": messages, "stream": False, **extra}
+                try:
+                    response = self.raw_post(payload, timeout=timeout, provider_id=selected_provider)
+                except TypeError as exc:
+                    if "unexpected keyword argument 'provider_id'" not in str(exc):
+                        raise
+                    response = self.raw_post(payload, timeout=timeout)
                 try:
                     data = response.json()
                 except ValueError:
@@ -52,7 +59,17 @@ class ModelClient:
                 "model": model, "messages": messages, "stream": True,
                 "stream_options": {"include_usage": True}, **self.narrator_extra(),
             }
-            return self.with_retries(lambda: self.raw_post(payload, stream=True))
+            def post():
+                selected_provider = getattr(self.config, "model_provider", "default")
+                if model != self.config.model:
+                    selected_provider = getattr(self.config, "fallback_provider", selected_provider)
+                try:
+                    return self.raw_post(payload, stream=True, provider_id=selected_provider)
+                except TypeError as exc:
+                    if "unexpected keyword argument 'provider_id'" not in str(exc):
+                        raise
+                    return self.raw_post(payload, stream=True)
+            return self.with_retries(post)
 
         response = self.with_fallback(open_stream, self.config.model)
         text = ""
@@ -79,3 +96,13 @@ class ModelClient:
         if not text.strip():
             raise RuntimeError("model returned an empty reply")
         return text
+
+
+def chat_with_provider(chat_fn, messages, *, provider_id=None, **kwargs):
+    """Pass provider routing when the injected chat function supports it."""
+    try:
+        return chat_fn(messages, provider_id=provider_id, **kwargs)
+    except TypeError as exc:
+        if "unexpected keyword argument 'provider_id'" not in str(exc):
+            raise
+        return chat_fn(messages, **kwargs)
