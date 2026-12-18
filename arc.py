@@ -8,6 +8,7 @@ Doctrine:
 import json
 import logging
 
+import model_client
 import steering
 from config import cfg
 from prompts import BEAT_PLANNER_SYSTEM, PLANNER_SYSTEM, RECORD_PROMPT, RECORD_SYSTEM
@@ -667,7 +668,7 @@ def plan_initial_arc(premise, summary, ledger_str, history, chat_fn):
     last_error = None
     for attempt in range(2):
         try:
-            raw = chat_fn(messages, model=model, track=False, retries=1, fallback=True)
+            raw = model_client.chat_with_provider(chat_fn, messages, model=model, provider_id=cfg.planner_provider or cfg.scribe_provider, track=False, retries=1, fallback=True)
             arc = parse_json_response(raw)
             if not isinstance(arc, dict):
                 raise ValueError("planner response did not contain a JSON object")
@@ -758,10 +759,10 @@ def plan_replan_arc(arc, outcomes, history, chat_fn):
     last_error = None
     for attempt in range(2):
         try:
-            raw = chat_fn([
+            raw = model_client.chat_with_provider(chat_fn, [
                 {"role": "system", "content": BEAT_PLANNER_SYSTEM + "\n" + _planner_constraints()},
                 {"role": "user", "content": prompt},
-            ], model=model, track=False, retries=1, fallback=True)
+            ], model=model, provider_id=cfg.planner_provider or cfg.scribe_provider, track=False, retries=1, fallback=True)
             new_beats = normalize_beats(parse_json_response(raw), act_n)
             if len(new_beats) < MIN_BEATS or len(new_beats) > MAX_BEATS:
                 raise ValueError("replan must return 3-5 beats")
@@ -809,10 +810,10 @@ def plan_next_act_beats(arc, next_n, outcomes, chat_fn):
     last_error = None
     for attempt in range(2):
         try:
-            raw = chat_fn([
+            raw = model_client.chat_with_provider(chat_fn, [
                 {"role": "system", "content": BEAT_PLANNER_SYSTEM + "\n" + _planner_constraints()},
                 {"role": "user", "content": prompt},
-            ], model=model, track=False, retries=1, fallback=True)
+            ], model=model, provider_id=cfg.planner_provider or cfg.scribe_provider, track=False, retries=1, fallback=True)
             beats = normalize_beats(parse_json_response(raw), next_n)
             if len(beats) < MIN_BEATS or len(beats) > MAX_BEATS:
                 raise ValueError("next-act planner must return 3-5 beats")
@@ -933,7 +934,7 @@ def run_record_pass(root, player_action, dm_reply, msg_idx, chat_fn, played_move
 
     failed = False
     try:
-        raw = chat_fn(messages, model=model, track=False, retries=1, fallback=True)
+        raw = model_client.chat_with_provider(chat_fn, messages, model=model, provider_id=cfg.scribe_provider, track=False, retries=1, fallback=True)
         res = parse_json_response(raw)
         if not isinstance(res, dict):
             raise ValueError("record response did not contain a JSON object")
@@ -1166,13 +1167,13 @@ def transition_act(root, act_n, chat_fn, msg_idx=None, history=None,
         outcomes = ["The act objective was resolved in play; no detailed record was available."]
     try:
         model = cfg.scribe_model or cfg.model
-        raw = chat_fn([
+        raw = model_client.chat_with_provider(chat_fn, [
             {"role": "system", "content": "Summarize factual play outcomes for the resolved act. Return only a JSON array of 3-6 short strings."},
             {"role": "user", "content":
                 f"ACT {act_n} GOAL:\n{active_act.get('goal', '')}\n\n"
                 f"ACT PLAY HISTORY:\n{chr(10).join(play_lines)}\n\n"
                 f"ACT RECORDS:\n{json.dumps(act_records, ensure_ascii=False)}"},
-        ], model=model, track=False, retries=1, fallback=True)
+        ], model=model, provider_id=cfg.scribe_provider, track=False, retries=1, fallback=True)
         parsed = parse_json_response(raw)
         if isinstance(parsed, list):
             factual = [str(x).strip()[:300] for x in parsed if str(x).strip()]

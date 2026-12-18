@@ -65,6 +65,22 @@
     <button data-action="switch-campaign">Switch &amp; restart</button>
     <button class="ghost" data-action="restart">Restart server</button>
   </fieldset>
+  <fieldset id="provider-settings">
+    <legend>Providers</legend>
+    <div class="help">Reusable OpenAI-compatible connections. API keys stay server-side.</div>
+    <div id="provider-list"></div>
+    <div class="row"><label for="provider-id">Provider ID</label><input id="provider-id" placeholder="openrouter"></div>
+    <div class="row"><label for="provider-name">Name</label><input id="provider-name" placeholder="OpenRouter"></div>
+    <div class="row"><label for="provider-url">Base URL</label><input id="provider-url" placeholder="https://openrouter.ai/api/v1"></div>
+    <div class="row"><label for="provider-key">API key</label><input id="provider-key" type="password" autocomplete="off" placeholder="Blank keeps the saved key"></div>
+    <button class="ghost" data-action="provider-save">Save provider</button><span class="err" id="provider-error"></span>
+  </fieldset>
+  <fieldset id="model-settings">
+    <legend>Model assignments</legend>
+    <div class="help">Select a provider and model for each role. Choose Other / custom to enter a model ID manually.</div>
+    <div id="model-roles"></div>
+    <button class="ghost" data-action="models-save">Save model assignments</button>
+  </fieldset>
   <div id="form"></div>
 </div>
 
@@ -93,6 +109,7 @@ async function load() {
   $('path-label').textContent = 'Global: ' + meta.path + (meta.campaign_path ? ' | Campaign: ' + meta.campaign_path : '');
   renderGroups();
   render();
+  await loadProviders();
   await loadCampaigns();
   await loadLibrary();
 }
@@ -282,6 +299,73 @@ function render() {
   $('form').innerHTML = h;
 }
 
+
+const modelRoles = [
+ ['model','model_provider','Narrator'], ['fallback_model','fallback_provider','Fallback'],
+ ['scribe_model','scribe_provider','Scribe'], ['analyst_model','analyst_provider','Analyst'],
+ ['planner_model','planner_provider','Planner'], ['visual_model','visual_provider','Visual director'],
+ ['image_model','image_provider','Image generation']
+];
+let providerData = [];
+async function loadProviders() {
+ const d = await (await fetch('/api/providers')).json(); providerData = d.providers || [];
+ $('provider-list').innerHTML = providerData.map(p =>
+  '<div class="row"><div class="row-header"><strong>'+esc(p.name)+'</strong><span class="help">'+esc(p.base_url)+' · '+(p.key_set?'key set':'no key')+'</span></div>'+
+  '<button class="ghost" data-provider-edit="'+esc(p.id)+'">Edit</button> '+
+  (p.id !== 'default' ? '<button class="ghost" data-provider-delete="'+esc(p.id)+'">Delete</button>' : '')+'</div>').join('');
+ renderModelRoles();
+}
+function renderModelRoles() {
+ $('model-roles').innerHTML = modelRoles.map(r => {
+  const inherited=(r[0]==='analyst_model'||r[0]==='planner_model') ? (meta.values.scribe_provider || meta.values.model_provider) : (r[0]==='visual_model' ? meta.values.model_provider : (r[0]==='image_model' ? (meta.values.visual_provider || meta.values.model_provider) : 'default'));
+  const pid=meta.values[r[1]] || inherited || 'default';
+  const opts=providerData.map(p => '<option value="'+esc(p.id)+'" '+(pid===p.id?'selected':'')+'>'+esc(p.name)+'</option>').join('');
+  return '<div class="row model-role" data-role="'+r[0]+'"><label>'+esc(r[2])+'</label>'+
+   '<select class="role-provider">'+opts+'</select><select class="role-model"><option value="">(not configured)</option></select>'+
+   '<input class="role-custom" placeholder="Custom model ID" style="display:none"></div>';
+ }).join('');
+ modelRoles.forEach(loadRoleModels);
+}
+async function loadRoleModels(r) {
+ const row=document.querySelector('.model-role[data-role="'+r[0]+'"]'); if(!row) return;
+ const pid=row.querySelector('.role-provider').value, sel=row.querySelector('.role-model'), custom=row.querySelector('.role-custom');
+ const current=meta.values[r[0]] || '';
+ try {
+  const res=await fetch('/api/providers/'+encodeURIComponent(pid)+'/models'), d=await res.json();
+  if(!res.ok) throw new Error(d.error || 'Could not load models');
+  (d.models || []).forEach(m => { const o=document.createElement('option'); o.value=m; o.textContent=m; sel.appendChild(o); });
+  const other=document.createElement('option'); other.value='__custom__'; other.textContent='Other / custom…'; sel.appendChild(other);
+  sel.value=current ? ((d.models || []).includes(current) ? current : '__custom__') : '';
+ } catch(e) {
+  const other=document.createElement('option'); other.value='__custom__'; other.textContent='Other / custom…'; sel.appendChild(other); sel.value='__custom__'; sel.title=e.message;
+ }
+ custom.value=sel.value==='__custom__' ? current : '';
+ custom.style.display=sel.value==='__custom__' ? 'block' : 'none';
+}
+function collectModelSettings() {
+ const changes={};
+ modelRoles.forEach(r => {
+  const row=document.querySelector('.model-role[data-role="'+r[0]+'"]');
+  const selected=row.querySelector('.role-model').value;
+  changes[r[1]]=row.querySelector('.role-provider').value;
+  changes[r[0]]=selected==='__custom__' ? row.querySelector('.role-custom').value.trim() : selected;
+ });
+ return changes;
+}
+async function saveModelSettings() {
+ const res=await fetch('/api/config?scope=global',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({changes:collectModelSettings()})});
+ const d=await res.json(); if(!res.ok || !d.ok) throw new Error(Object.values(d.errors || {}).join('; ') || d.error || 'Could not save');
+ meta=d;
+}
+async function saveProvider() {
+ $('provider-error').textContent='';
+ try {
+  const res=await fetch('/api/providers',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({id:$('provider-id').value,name:$('provider-name').value,base_url:$('provider-url').value,api_key:$('provider-key').value})});
+  const d=await res.json(); if(!res.ok) throw new Error(d.error || 'Could not save provider');
+  $('provider-id').value=d.id; $('provider-key').value=''; await loadProviders(); $('status').textContent='Provider saved';
+ } catch(e) { $('provider-error').textContent=e.message; }
+}
 function markDirty() {
   isDirty = true;
   $('dirty-tag').style.display = 'inline';
@@ -312,6 +396,7 @@ function collect(scope) {
 }
 
 async function saveAll() {
+  try { await saveModelSettings(); } catch (err) { $('status').textContent=err.message; return false; }
   document.querySelectorAll('.err').forEach(e => e.textContent = '');
   $('status').textContent = 'saving…';
   for (const scope of ['campaign', 'global']) {
@@ -356,6 +441,7 @@ async function resetDefaults() {
   isDirty = false;
   $('dirty-tag').style.display = 'none';
   render();
+  await loadProviders();
   $('status').textContent = 'Reset ✓';
 }
 
@@ -363,6 +449,10 @@ function exportSettings() {
   const exported = {};
   for (const f of meta.fields) {
     if (f.type !== 'secret') exported[f.key] = meta.values[f.key];
+  }
+  for (const role of modelRoles) {
+    exported[role.key] = meta.values[role.key] || '';
+    exported[role.provider] = meta.values[role.provider] || '';
   }
   const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -387,6 +477,22 @@ function importSettings(evt) {
           else el.value = data[k];
         }
       }
+      for (const role of modelRoles) {
+        if (Object.prototype.hasOwnProperty.call(data, role.key)) {
+          const row = document.querySelector('.model-role[data-role="' + role.key + '"]');
+          if (row) {
+            const select = row.querySelector('.role-model');
+            if (!Array.from(select.options).some(option => option.value === '__custom__')) {
+              const option = document.createElement('option'); option.value='__custom__'; option.textContent='Other / custom…'; select.appendChild(option);
+            }
+            select.value = '__custom__'; row.querySelector('.role-custom').value = data[role.key]; row.querySelector('.role-custom').style.display = 'block';
+          }
+        }
+        if (Object.prototype.hasOwnProperty.call(data, role.provider)) {
+          const row = document.querySelector('.model-role[data-role="' + role.key + '"]');
+          if (row && data[role.provider]) row.querySelector('.role-provider').value = data[role.provider];
+        }
+      }
       markDirty();
       alert('Settings loaded into form. Click Save to apply.');
     } catch (err) {
@@ -399,12 +505,17 @@ function importSettings(evt) {
 document.addEventListener('click', e => {
   const group = e.target.closest('[data-group-filter]');
   if (group) { showGroup(group.dataset.groupFilter); return; }
+  const editProvider=e.target.closest('[data-provider-edit]');
+  if(editProvider){const p=providerData.find(x=>x.id===editProvider.dataset.providerEdit);if(p){$('provider-id').value=p.id;$('provider-name').value=p.name;$('provider-url').value=p.base_url;$('provider-key').value='';}return;}
+  const deleteProvider=e.target.closest('[data-provider-delete]');
+  if(deleteProvider){if(!confirm('Delete this provider?'))return;fetch('/api/providers/'+encodeURIComponent(deleteProvider.dataset.providerDelete),{method:'DELETE'}).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error);await loadProviders();}).catch(err=>$('provider-error').textContent=err.message);return;}
   const reset = e.target.closest('[data-reset-field]');
   if (reset) { resetField(reset.dataset.resetField); return; }
   const button = e.target.closest('[data-action]');
   if (!button) return;
   const actions = {
     export: exportSettings, import: () => $('import-file').click(),
+    'provider-save': saveProvider, 'models-save': async () => { try { await saveModelSettings(); $('status').textContent='Model assignments saved'; } catch(e) { $('status').textContent=e.message; } },
     'create-campaign': createCampaign, 'switch-campaign': switchCampaign,
     restart: restartServer, save: saveAll, 'save-test': saveTestAll,
     'reset-defaults': resetDefaults
@@ -415,6 +526,13 @@ $('config-search').addEventListener('input', filterFields);
 $('import-file').addEventListener('change', importSettings);
 $('form').addEventListener('input', markDirty);
 $('form').addEventListener('change', markDirty);
+$('model-roles').addEventListener('change', e => {
+ const row=e.target.closest('.model-role'); if(!row)return;
+ const role=modelRoles.find(r=>r[0]===row.dataset.role);
+ if(e.target.classList.contains('role-provider')) loadRoleModels(role);
+ if(e.target.classList.contains('role-model')) { const c=row.querySelector('.role-custom'); c.style.display=e.target.value==='__custom__'?'block':'none'; if(e.target.value!=='__custom__')c.value=''; }
+});
+$('model-roles').addEventListener('input', markDirty);
 load();
 </script>
 </body>
